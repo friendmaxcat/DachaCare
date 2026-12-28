@@ -267,7 +267,8 @@ fun EventsScreen(
                     "all" to "Все цели",
                     "growth" to "Для роста",
                     "pests" to "От вредителей",
-                    "diseases" to "От болезней"
+                    "diseases" to "От болезней",
+                    "ripening" to "Для плодов"
                 ).forEach { (key, label) ->
                     FilterChip(
                         selected = treatmentFilter == key,
@@ -326,7 +327,7 @@ fun EventsScreen(
             }
             treatmentOutcome?.let { res ->
                 res.results.forEach { item ->
-                    SearchResultCard(result = item, onOpenUrl = { openUrl(context, it) })
+                    SearchResultCard(result = item)
                 }
             }
         }

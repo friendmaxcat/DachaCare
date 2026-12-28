@@ -117,7 +117,7 @@ fun SearchScreen(
     ) {
         SectionHeader(R.drawable.ic_globe, "Онлайн-поиск по требованию", Modifier.fillMaxWidth())
         Text(
-            text = "Интернет используется только при нажатии кнопки поиска. Вся база культур и календарь доступны офлайн.",
+            text = "Показываем готовые ответы из найденных страниц — переходить по ссылкам не нужно. Вся база культур и календарь доступны офлайн.",
             color = TextSecondary,
             style = MaterialTheme.typography.bodySmall
         )
@@ -360,7 +360,7 @@ fun SearchScreen(
             if (res.results.isNotEmpty()) {
                 SectionHeader(R.drawable.ic_database, "Результаты (${res.results.size})", Modifier.fillMaxWidth())
                 res.results.forEach { item ->
-                    SearchResultCard(result = item, onOpenUrl = { openUrl(context, it) })
+                    SearchResultCard(result = item)
                 }
             }
         }

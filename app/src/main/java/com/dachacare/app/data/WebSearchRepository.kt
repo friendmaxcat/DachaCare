@@ -4,6 +4,9 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -82,15 +85,102 @@ class WebSearchRepository(private val context: Context) {
         return searchCropTopics(crop, region, topics)
     }
 
-    /** Поиск лучшей обработки для культуры: цель роста / вредители / болезни. */
+    /**
+     * Готовые ответы по обработке и удобрениям: болезни, вредители, удобрения для плодов
+     * и скорости созревания. Из страниц достаются нужные предложения — переходить по ссылке не нужно.
+     */
     suspend fun searchTreatment(crop: Crop, region: String, purpose: String = ""): SearchOutcome {
-        val goal = when (purpose) {
-            "growth" -> "удобрение для роста"
-            "pests" -> "обработка от вредителей"
-            "diseases" -> "обработка от болезней"
-            else -> "обработка удобрение защита"
+        val goals: List<Triple<String, String, String>> = when (purpose) {
+            "growth" -> listOf(Triple("growth", "Для роста и развития", "чем подкормить удобрение для роста"))
+            "pests" -> listOf(Triple("pests", "От вредителей", "чем обработать от вредителей препараты"))
+            "diseases" -> listOf(Triple("diseases", "От болезней", "чем обработать от болезней препараты"))
+            "ripening" -> listOf(Triple("ripening", "Удобрения для плодов и созревания", "удобрение для созревания и улучшения плодов"))
+            else -> listOf(
+                Triple("diseases", "От болезней", "чем обработать от болезней препараты"),
+                Triple("pests", "От вредителей", "чем обработать от вредителей препараты"),
+                Triple("ripening", "Удобрения для плодов и созревания", "удобрение для созревания и улучшения плодов")
+            )
         }
-        return searchCropTopics(crop, region, listOf("${crop.name} $goal"))
+        val perGoal = if (goals.size > 1) 2 else 5
+        val merged = mutableListOf<SearchResult>()
+        var lastError: String? = null
+        for ((_, label, query) in goals) {
+            val out = searchCropTopics(crop, region, listOf("${crop.name} $query"))
+            if (out.offline) return out
+            if (out.error != null) lastError = out.error
+            out.results.take(perGoal).forEach { merged.add(it.copy(label = label)) }
+        }
+        if (merged.isEmpty()) {
+            return SearchOutcome(error = lastError ?: "По теме «${crop.name}» ничего не найдено.")
+        }
+        return SearchOutcome(results = merged)
+    }
+
+
+    // ---------- Готовые ответы из найденных страниц ----------
+
+    /** Заменяет короткий сниппет готовым ответом: лучшими предложениями со страницы. */
+    private suspend fun withAnswers(outcome: SearchOutcome, query: String): SearchOutcome {
+        if (outcome.results.isEmpty()) return outcome
+        val tokens = keywords(query)
+        val head = outcome.results.take(6)
+        val enriched = coroutineScope {
+            head.map { r -> async(Dispatchers.IO) { r.copy(snippet = extractAnswer(r, tokens)) } }.awaitAll()
+        }
+        return outcome.copy(results = enriched + outcome.results.drop(head.size))
+    }
+
+    private fun extractAnswer(result: SearchResult, tokens: Set<String>): String {
+        val fallback = result.snippet
+        return runCatching {
+            val request = Request.Builder()
+                .url(result.url)
+                .header("User-Agent", USER_AGENT)
+                .header("Accept-Language", "ru-RU,ru;q=0.9")
+                .build()
+            val html = pageClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@runCatching fallback
+                response.body?.string().orEmpty().take(600_000)
+            }
+            val doc = Jsoup.parse(html, result.url)
+            doc.select("script, style, nav, footer, header, aside, form, noscript, iframe, button").remove()
+            val seen = LinkedHashSet<String>()
+            val scored = mutableListOf<Triple<Int, Int, String>>()
+            var order = 0
+            for (block in doc.select("p, li")) {
+                val text = block.text().replace('\u00a0', ' ').trim()
+                if (text.length < 40) continue
+                for (sentence in text.split(SENTENCE_SPLIT)) {
+                    val sn = sentence.trim()
+                    if (sn.length !in 40..320 || !seen.add(sn)) continue
+                    val hay = normalize(sn)
+                    val hits = tokens.count { containsAnyVariant(hay, it) }
+                    val bonus = ANSWER_HINTS.count { hay.contains(it) }
+                    val score = hits * 2 + bonus
+                    if (hits >= minOf(2, tokens.size) && score >= 3) {
+                        scored.add(Triple(score, order, sn))
+                    }
+                    order++
+                }
+            }
+            if (scored.isEmpty()) return@runCatching fallback
+            val best = scored.sortedByDescending { it.first }.take(4).sortedBy { it.second }
+            val sb = StringBuilder()
+            for ((_, _, sn) in best) {
+                if (sb.length + sn.length > 620) break
+                if (sb.isNotEmpty()) sb.append(' ')
+                sb.append(sn)
+            }
+            sb.toString().ifBlank { fallback }
+        }.getOrDefault(fallback)
+    }
+
+    private val pageClient: OkHttpClient by lazy {
+        client.newBuilder()
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .callTimeout(10, TimeUnit.SECONDS)
+            .build()
     }
 
     suspend fun searchGeneral(query: String): SearchOutcome = search(listOf(query.trim()), null)
@@ -125,7 +215,7 @@ class WebSearchRepository(private val context: Context) {
         var sawCaptcha = false
         for (q in queries) {
             val outcome = runSearch(listOf(q), crop.name)
-            if (outcome.results.isNotEmpty()) return@withContext outcome
+            if (outcome.results.isNotEmpty()) return@withContext withAnswers(outcome, q)
             if (outcome.error != null) lastError = outcome.error
             if (outcome.error?.contains("проверку браузера", ignoreCase = true) == true) {
                 sawCaptcha = true
@@ -143,7 +233,7 @@ class WebSearchRepository(private val context: Context) {
     private suspend fun search(queries: List<String>, cropName: String?): SearchOutcome =
         withContext(Dispatchers.IO) {
             if (!isOnline()) return@withContext offlineOutcome()
-            runSearch(queries, cropName)
+            withAnswers(runSearch(queries, cropName), queries.firstOrNull().orEmpty())
         }
 
     private fun runSearch(queries: List<String>, cropName: String?): SearchOutcome {
@@ -551,6 +641,12 @@ class WebSearchRepository(private val context: Context) {
     }
 
     companion object {
+        private val SENTENCE_SPLIT = Regex("(?<=[.!?])\\s+")
+        private val ANSWER_HINTS = listOf(
+            "препарат", "обработ", "опрыск", "удобр", "подкорм", "калий", "фосфор",
+            "фитоспорин", "актара", "фитоверм", "скор", "топаз", "профит", "бордос",
+            "мл на", "г на", "литр", "раз в", "норма", "доз", "созрева", "плод", "срок"
+        )
         private const val USER_AGENT =
             "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 " +
                 "(KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"

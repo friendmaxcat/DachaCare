@@ -17,8 +17,13 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'OPTIONS') {
 }
 
 // --- Настройки подключения к MySQL (InfinityFree) ---
-// Если имя базы отличается, поменяйте DB_NAME или добавьте её в список DB_CANDIDATES.
-const DB_HOST = 'localhost';
+// MySQL Hostname берётся в панели хостинга (MySQL Databases). Если он отличается —
+// укажите его первым в DB_HOSTS и при необходимости поменяйте DB_NAME.
+const DB_HOSTS = [
+    'sql306.infinityfree.com',
+    '127.0.0.1',
+    'localhost'
+];
 const DB_USER = 'if0_43730949';
 const DB_PASS = 'xz2013zx';
 const DB_NAME = 'if0_43730949_dacha';
@@ -58,30 +63,38 @@ function now_ms()
 
 function connect_db()
 {
+    mysqli_report(MYSQLI_REPORT_OFF);
     $last = '';
-    foreach (array_unique(array_merge([DB_NAME], DB_CANDIDATES)) as $name) {
-        $m = @new mysqli(DB_HOST, DB_USER, DB_PASS, $name);
-        if (!$m->connect_errno) {
-            $m->set_charset('utf8mb4');
-            return [$m, $name];
-        }
-        $last = $m->connect_error;
-    }
-    // Пробуем создать базу с именем по умолчанию
-    $m = @new mysqli(DB_HOST, DB_USER, DB_PASS);
-    if (!$m->connect_errno) {
-        $m->set_charset('utf8mb4');
-        if (@$m->query('CREATE DATABASE IF NOT EXISTS `' . DB_NAME . '` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci')) {
-            if (@$m->select_db(DB_NAME)) {
-                return [$m, DB_NAME];
+    $names = array_unique(array_merge([DB_NAME], DB_CANDIDATES));
+    foreach (DB_HOSTS as $host) {
+        foreach ($names as $name) {
+            $m = mysqli_init();
+            @mysqli_options($m, MYSQLI_OPT_CONNECT_TIMEOUT, 2);
+            if (@mysqli_real_connect($m, $host, DB_USER, DB_PASS, $name)) {
+                $m->set_charset('utf8mb4');
+                return [$m, $name, $host];
             }
+            $last = $m->connect_error;
+            $m->close();
         }
-        $last = $m->error;
+        // Пробуем подключиться без выбора базы и создать её
+        $m = mysqli_init();
+        @mysqli_options($m, MYSQLI_OPT_CONNECT_TIMEOUT, 2);
+        if (@mysqli_real_connect($m, $host, DB_USER, DB_PASS)) {
+            $m->set_charset('utf8mb4');
+            if (@$m->query('CREATE DATABASE IF NOT EXISTS `' . DB_NAME . '` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci')) {
+                if (@$m->select_db(DB_NAME)) {
+                    return [$m, DB_NAME, $host];
+                }
+            }
+            $last = $m->error;
+        }
+        $m->close();
     }
     fail('Не удалось подключиться к MySQL: ' . $last, 500);
 }
 
-list($db, $dbName) = connect_db();
+list($db, $dbName, $dbHost) = connect_db();
 
 function q(mysqli $db, $sql, $types = '', $params = [])
 {
@@ -253,11 +266,13 @@ if ($raw !== false && $raw !== '') {
 }
 $action = trim((string)($in['action'] ?? $_GET['action'] ?? ''));
 
+try {
 switch ($action) {
     case 'ping':
     case 'diag':
         ok([
             'database' => $dbName,
+            'host' => $dbHost,
             'server_time' => now_ms(),
             'price' => get_price($db),
             'card' => PAYMENT_CARD,
@@ -417,4 +432,7 @@ switch ($action) {
 
     default:
         fail('Неизвестное действие: ' . $action);
+}
+} catch (Throwable $e) {
+    fail('Ошибка сервера PHP: ' . $e->getMessage(), 500);
 }

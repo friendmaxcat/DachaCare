@@ -40,7 +40,9 @@ data class SearchResult(
     val snippet: String,
     val url: String,
     val source: String,
-    val spacing: String? = null
+    val spacing: String? = null,
+    /** Тема готового ответа, например «От болезней». */
+    val label: String = ""
 )
 
 data class SearchOutcome(

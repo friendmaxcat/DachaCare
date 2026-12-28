@@ -10,12 +10,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -23,6 +25,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,6 +33,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,6 +45,9 @@ import com.dachacare.app.AppContainer
 import com.dachacare.app.R
 import com.dachacare.app.data.ActionType
 import com.dachacare.app.data.Crop
+import com.dachacare.app.data.SearchOutcome
+import com.dachacare.app.ui.components.SearchResultCard
+import com.dachacare.app.ui.components.TreatmentCard
 import com.dachacare.app.ui.components.EmptyState
 import com.dachacare.app.ui.components.IconLabel
 import com.dachacare.app.ui.components.SectionHeader
@@ -75,6 +83,9 @@ fun CropsScreen(
     var detailCrop by remember { mutableStateOf<Crop?>(null) }
     var region by remember { mutableStateOf(container.prefs.region) }
     var onlineAdvice by remember { mutableStateOf(emptyMap<String, String>()) }
+    var treatmentOutcome by remember { mutableStateOf<SearchOutcome?>(null) }
+    var treatmentBusy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) {
         crops = container.db.getAllCrops()
@@ -99,6 +110,16 @@ fun CropsScreen(
                 }
             }
             onlineAdvice = tips
+        }
+
+        LaunchedEffect(active.id, region) {
+            treatmentOutcome = null
+            if (!container.searchRepository.isOnline()) return@LaunchedEffect
+            treatmentBusy = true
+            treatmentOutcome = runCatching {
+                container.searchRepository.searchTreatment(active, region, "all")
+            }.getOrNull()
+            treatmentBusy = false
         }
 
         val entries = container.db.getCalendar(active.id)
@@ -188,6 +209,51 @@ fun CropsScreen(
                     }
                 }
             }
+
+            val treatments = container.db.getTreatments(active.id)
+            val order = listOf("diseases", "pests", "ripening", "growth")
+            val sorted = treatments.sortedBy { order.indexOf(it.purpose).let { i -> if (i < 0) 99 else i } }
+            SectionHeader(R.drawable.ic_flask, "Обработка и удобрения", Modifier.fillMaxWidth())
+            if (sorted.isEmpty()) {
+                Text(
+                    "Для этой культуры пока нет рекомендаций в справочнике.",
+                    color = TextSecondary,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            sorted.forEach { tr -> TreatmentCard(treatment = tr) }
+
+            SectionHeader(R.drawable.ic_globe, "Готовые ответы из интернета", Modifier.fillMaxWidth())
+            Button(
+                onClick = {
+                    treatmentBusy = true
+                    treatmentOutcome = null
+                    scope.launch {
+                        treatmentOutcome = runCatching {
+                            container.searchRepository.searchTreatment(active, region, "all")
+                        }.getOrNull()
+                        treatmentBusy = false
+                    }
+                },
+                enabled = !treatmentBusy,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(painter = painterResource(R.drawable.ic_search), contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.size(8.dp))
+                Text(if (treatmentBusy) "Ищем..." else "Обновить из интернета")
+            }
+            if (treatmentBusy) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                    CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.dp)
+                }
+            }
+            treatmentOutcome?.let { res ->
+                if (res.results.isEmpty() && res.error != null) {
+                    Text(res.error, color = TextSecondary, style = MaterialTheme.typography.bodySmall)
+                }
+                res.results.forEach { item -> SearchResultCard(result = item) }
+            }
+            Spacer(Modifier.size(16.dp))
         }
         return
     }

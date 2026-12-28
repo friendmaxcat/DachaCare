@@ -173,17 +173,27 @@ fun EmptyState(
 @Composable
 fun SearchResultCard(
     result: SearchResult,
-    onOpenUrl: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onOpenUrl: ((String) -> Unit)? = null
 ) {
     Card(
-        modifier = modifier
-            .fillMaxWidth()
-            .clickable { onOpenUrl(result.url) },
+        modifier = if (onOpenUrl != null) {
+            modifier.fillMaxWidth().clickable { onOpenUrl(result.url) }
+        } else {
+            modifier.fillMaxWidth()
+        },
         shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = NightSurface)
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (result.label.isNotBlank()) {
+                Text(
+                    text = result.label,
+                    color = WarmGold,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold
+                )
+            }
             Text(
                 text = result.title,
                 color = SageLight,
@@ -193,10 +203,8 @@ fun SearchResultCard(
             if (result.snippet.isNotBlank()) {
                 Text(
                     text = result.snippet,
-                    color = TextSecondary,
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 4,
-                    overflow = TextOverflow.Ellipsis
+                    color = TextPrimary,
+                    style = MaterialTheme.typography.bodyMedium
                 )
             }
             Row(
@@ -205,8 +213,8 @@ fun SearchResultCard(
             ) {
                 IconLabel(
                     icon = R.drawable.ic_globe,
-                    text = result.source,
-                    color = WarmGold,
+                    text = "Источник: ${result.source}",
+                    color = TextSecondary,
                     maxLines = 1,
                     modifier = Modifier.weight(1f)
                 )

@@ -41,6 +41,7 @@ fun treatmentPurposeTitle(purpose: String): String = when (purpose) {
     "growth" -> "Для роста и развития"
     "pests" -> "От вредителей"
     "diseases" -> "От болезней"
+    "ripening" -> "Удобрения для плодов и созревания"
     else -> "Обработка"
 }
 
@@ -48,6 +49,7 @@ fun treatmentPurposeIcon(purpose: String): Int = when (purpose) {
     "growth" -> R.drawable.ic_sprout
     "pests" -> R.drawable.ic_bug
     "diseases" -> R.drawable.ic_shield
+    "ripening" -> R.drawable.ic_basket
     else -> R.drawable.ic_flask
 }
 

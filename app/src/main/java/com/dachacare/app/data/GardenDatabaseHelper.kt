@@ -12,7 +12,7 @@ class GardenDatabaseHelper(context: Context) :
 
     companion object {
         private const val DATABASE_NAME = "dacha_care.db"
-        private const val DATABASE_VERSION = 4
+        private const val DATABASE_VERSION = 5
         const val ADMIN_LOGIN = "PublicCat"
         const val PAYMENT_CARD = "2200150268588719"
         const val DEFAULT_SUB_PRICE = "500"
@@ -276,6 +276,16 @@ class GardenDatabaseHelper(context: Context) :
                         ))
                     }
                 }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+        }
+        if (oldVersion < 5) {
+            // Новые рекомендации: удобрения для плодов и созревания
+            db.beginTransaction()
+            try {
+                seedTreatments(db)
                 db.setTransactionSuccessful()
             } finally {
                 db.endTransaction()
