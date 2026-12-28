@@ -18,6 +18,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,11 +59,36 @@ class MainActivity : ComponentActivity() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DachaAppUi(container: AppContainer) {
-    var account by remember { mutableStateOf(container.db.getUserById(container.prefs.currentUserId)) }
+    var account by remember { mutableStateOf<UserAccount?>(null) }
+    var checking by remember { mutableStateOf(true) }
     var tab by remember { mutableStateOf(0) }
     var searchSeed by remember { mutableStateOf<Pair<Long, Int>?>(null) }
     var eventsSeed by remember { mutableStateOf(0L) }
     val user: UserAccount? = account
+
+    LaunchedEffect(Unit) {
+        val token = container.prefs.authToken
+        if (token.isBlank()) {
+            checking = false
+            return@LaunchedEffect
+        }
+        runCatching { container.api.me(token) }
+            .onSuccess {
+                account = it.user
+                if (it.user.region.isNotBlank()) container.prefs.region = it.user.region
+            }
+            .onFailure { container.prefs.authToken = "" }
+        checking = false
+    }
+
+    if (checking) {
+        Text(
+            text = "Подключение к серверу...",
+            color = TextPrimary,
+            modifier = Modifier.padding(24.dp)
+        )
+        return
+    }
 
     if (user == null) {
         AuthScreen(
@@ -77,6 +103,7 @@ private fun DachaAppUi(container: AppContainer) {
             user = user,
             onAccessGranted = { account = it },
             onLogout = {
+                container.prefs.authToken = ""
                 container.prefs.currentUserId = 0L
                 account = null
             }

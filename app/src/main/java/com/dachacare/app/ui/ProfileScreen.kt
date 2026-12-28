@@ -26,6 +26,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,6 +47,7 @@ import com.dachacare.app.ui.theme.SagePrimary
 import com.dachacare.app.ui.theme.TextPrimary
 import com.dachacare.app.ui.theme.TextSecondary
 import com.dachacare.app.util.formatMillis
+import kotlinx.coroutines.launch
 
 @Composable
 fun ProfileScreen(
@@ -55,15 +57,20 @@ fun ProfileScreen(
     onLogout: () -> Unit
 ) {
     var region by remember { mutableStateOf(user.region.ifBlank { container.prefs.region }) }
-    var price by remember { mutableStateOf(container.db.getSubscriptionPrice()) }
+    var price by remember { mutableStateOf(GardenDatabaseHelper.DEFAULT_SUB_PRICE) }
     var notice by remember { mutableStateOf<String?>(null) }
     var requests by remember { mutableStateOf(emptyList<SubscriptionRequest>()) }
+    val scope = rememberCoroutineScope()
+    val token = container.prefs.authToken
 
     fun refresh() {
-        requests = if (user.isAdmin) {
-            container.db.getSubscriptionRequests()
-        } else {
-            container.db.getSubscriptionRequests(userId = user.id)
+        scope.launch {
+            runCatching {
+                price = container.api.getPrice()
+                requests = if (user.isAdmin) container.api.listRequests(token) else container.api.myRequests(token)
+            }.onFailure { e ->
+                notice = e.message ?: "Не удалось загрузить данные с сервера"
+            }
         }
     }
 
@@ -118,11 +125,15 @@ fun ProfileScreen(
         )
         Button(
             onClick = {
-                container.db.updateUserRegion(user.id, region)
-                container.prefs.region = region.trim()
-                val updated = container.db.getUserById(user.id)
-                if (updated != null) onUserChanged(updated)
-                notice = "Область сохранена"
+                scope.launch {
+                    runCatching { container.api.setRegion(token, region) }
+                        .onSuccess { updated ->
+                            container.prefs.region = updated.region
+                            onUserChanged(updated)
+                            notice = "Область сохранена на сервере"
+                        }
+                        .onFailure { e -> notice = e.message ?: "Не удалось сохранить область" }
+                }
             },
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -149,8 +160,14 @@ fun ProfileScreen(
             )
             Button(
                 onClick = {
-                    container.db.setSubscriptionPrice(price)
-                    notice = "Сумма подписки установлена: ${container.db.getSubscriptionPrice()} ₽"
+                    scope.launch {
+                        runCatching { container.api.setPrice(token, price) }
+                            .onSuccess { saved ->
+                                price = saved
+                                notice = "Сумма подписки установлена: $saved ₽"
+                            }
+                            .onFailure { e -> notice = e.message ?: "Не удалось сохранить сумму" }
+                    }
                 },
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -191,9 +208,16 @@ fun ProfileScreen(
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Button(
                                             onClick = {
-                                                container.db.reviewSubscriptionRequest(req.id, true, user.id)
-                                                notice = "Подписка для «${req.userLogin}» одобрена"
-                                                refresh()
+                                                scope.launch {
+                                                    runCatching {
+                                                        container.api.reviewRequest(token, req.id, true)
+                                                    }.onSuccess {
+                                                        notice = "Подписка для «${req.userLogin}» одобрена"
+                                                        refresh()
+                                                    }.onFailure { e ->
+                                                        notice = e.message ?: "Не удалось одобрить"
+                                                    }
+                                                }
                                             },
                                             modifier = Modifier.weight(1f)
                                         ) {
@@ -201,9 +225,16 @@ fun ProfileScreen(
                                         }
                                         Button(
                                             onClick = {
-                                                container.db.reviewSubscriptionRequest(req.id, false, user.id)
-                                                notice = "Заявка «${req.userLogin}» отклонена"
-                                                refresh()
+                                                scope.launch {
+                                                    runCatching {
+                                                        container.api.reviewRequest(token, req.id, false)
+                                                    }.onSuccess {
+                                                        notice = "Заявка «${req.userLogin}» отклонена"
+                                                        refresh()
+                                                    }.onFailure { e ->
+                                                        notice = e.message ?: "Не удалось отклонить"
+                                                    }
+                                                }
                                             },
                                             modifier = Modifier.weight(1f)
                                         ) {

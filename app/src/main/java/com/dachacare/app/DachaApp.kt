@@ -4,12 +4,14 @@ import android.app.Application
 import android.content.Context
 import com.dachacare.app.data.GardenDatabaseHelper
 import com.dachacare.app.data.Preferences
+import com.dachacare.app.data.RemoteApi
 import com.dachacare.app.data.WebSearchRepository
 
 class AppContainer(context: Context) {
     val db: GardenDatabaseHelper = GardenDatabaseHelper(context.applicationContext)
     val prefs: Preferences = Preferences(context.applicationContext, db)
     val searchRepository: WebSearchRepository = WebSearchRepository(context.applicationContext)
+    val api: RemoteApi = RemoteApi()
 }
 
 class DachaApp : Application() {

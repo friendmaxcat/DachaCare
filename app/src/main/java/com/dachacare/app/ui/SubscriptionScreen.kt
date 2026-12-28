@@ -24,6 +24,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,6 +37,7 @@ import com.dachacare.app.data.GardenDatabaseHelper
 import com.dachacare.app.data.SubscriptionRequest
 import com.dachacare.app.data.UserAccount
 import com.dachacare.app.ui.components.MessageBanner
+import kotlinx.coroutines.launch
 import com.dachacare.app.ui.components.SectionHeader
 import com.dachacare.app.ui.theme.NightSurface
 import com.dachacare.app.ui.theme.NightSurfaceVariant
@@ -52,13 +54,23 @@ fun SubscriptionScreen(
     onAccessGranted: (UserAccount) -> Unit,
     onLogout: () -> Unit
 ) {
-    var price by remember { mutableStateOf(container.db.getSubscriptionPrice()) }
+    var price by remember { mutableStateOf(GardenDatabaseHelper.DEFAULT_SUB_PRICE) }
     var comment by remember { mutableStateOf("") }
     var notice by remember { mutableStateOf<String?>(null) }
     var requests by remember { mutableStateOf(emptyList<SubscriptionRequest>()) }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val token = container.prefs.authToken
 
     fun refresh() {
-        requests = container.db.getSubscriptionRequests(userId = user.id)
+        scope.launch {
+            runCatching {
+                price = container.api.getPrice()
+                requests = container.api.myRequests(token)
+            }.onFailure { e ->
+                notice = e.message ?: "Не удалось загрузить данные с сервера"
+            }
+        }
     }
 
     LaunchedEffect(Unit) { refresh() }
@@ -117,28 +129,46 @@ fun SubscriptionScreen(
 
         Button(
             onClick = {
-                container.db.addSubscriptionRequest(user.id, comment)
-                comment = ""
-                notice = "Заявка отправлена. Ожидайте одобрения администратором"
-                refresh()
+                busy = true
+                scope.launch {
+                    runCatching {
+                        container.api.requestSubscription(token, comment)
+                    }.onSuccess {
+                        comment = ""
+                        notice = "Заявка отправлена. Ожидайте одобрения администратором"
+                        refresh()
+                    }.onFailure { e ->
+                        notice = e.message ?: "Не удалось отправить заявку"
+                    }
+                    busy = false
+                }
             },
+            enabled = !busy,
             modifier = Modifier.fillMaxWidth()
         ) {
             Icon(painter = painterResource(R.drawable.ic_check), contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.size(8.dp))
-            Text("Отправить заявку на подписку")
+            Text(if (busy) "Отправка..." else "Отправить заявку на подписку")
         }
 
         Button(
             onClick = {
-                val updated = container.db.getUserById(user.id)
-                if (updated != null && container.db.hasActiveSubscription(updated)) {
-                    onAccessGranted(updated)
-                } else {
-                    notice = "Подписка ещё не одобрена"
+                busy = true
+                scope.launch {
+                    runCatching { container.api.me(token) }
+                        .onSuccess { auth ->
+                            if (container.db.hasActiveSubscription(auth.user)) {
+                                onAccessGranted(auth.user)
+                            } else {
+                                notice = "Подписка ещё не одобрена"
+                            }
+                            refresh()
+                        }
+                        .onFailure { e -> notice = e.message ?: "Не удалось проверить статус" }
+                    busy = false
                 }
-                refresh()
             },
+            enabled = !busy,
             modifier = Modifier.fillMaxWidth()
         ) {
             Text("Проверить статус подписки")

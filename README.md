@@ -30,6 +30,17 @@ Android-приложение на Kotlin + Jetpack Compose для садовод
    в локальной базе (для работы на нескольких устройствах потребуется сервер).
 8. **Дизайн** — тёмная тема, векторные иконки, без эмодзи.
 
+## Серверная часть (вход, регистрация, подписка)
+
+- Файл `dacha.php` загружен на `https://pubcraft.gt.tc/dacha.php` (корень сайта `htdocs` на FTP `ftpupload.net:21`).
+- MySQL: хост `localhost`, пользователь `if0_43730949`, пароль задаётся константами в начале `dacha.php`;
+  при первом запросе скрипт сам создаёт базу и таблицы `dacha_users`, `dacha_sessions`,
+  `dacha_requests`, `dacha_settings`. Если имя базы отличается от `if0_43730949_dacha`,
+  укажите его в константе `DB_NAME`.
+- Проверка работы: `GET https://pubcraft.gt.tc/dacha.php?action=ping` → JSON с именем базы и ценой подписки.
+- Android-приложение обращается к `RemoteApi.DEFAULT_ENDPOINT` (`https://pubcraft.gt.tc/dacha.php`),
+  токен сессии хранится в SharedPreferences.
+
 ## Требования
 
 - JDK 17

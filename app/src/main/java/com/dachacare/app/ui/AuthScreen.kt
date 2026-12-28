@@ -23,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,6 +35,7 @@ import com.dachacare.app.AppContainer
 import com.dachacare.app.R
 import com.dachacare.app.data.GardenDatabaseHelper
 import com.dachacare.app.data.UserAccount
+import kotlinx.coroutines.launch
 import com.dachacare.app.ui.components.MessageBanner
 import com.dachacare.app.ui.theme.NightSurface
 import com.dachacare.app.ui.theme.SageLight
@@ -51,6 +53,8 @@ fun AuthScreen(
     var password by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
 
     Column(
         modifier = Modifier
@@ -122,37 +126,34 @@ fun AuthScreen(
                     error = "Введите логин и пароль"
                     return@Button
                 }
-                val user = if (register) {
-                    if (password != confirm) {
-                        error = "Пароли не совпадают"
-                        return@Button
-                    }
-                    val id = container.db.createUser(login, password)
-                    if (id == null) {
-                        error = "Такой логин уже занят"
-                        return@Button
-                    }
-                    container.db.getUserById(id)
-                } else {
-                    val found = container.db.getUserByLogin(login)
-                    if (found == null || found.passwordHash != container.db.hashPassword(password)) {
-                        error = "Неверный логин или пароль"
-                        return@Button
-                    }
-                    found
+                if (register && password != confirm) {
+                    error = "Пароли не совпадают"
+                    return@Button
                 }
-                if (user != null) {
-                    container.prefs.currentUserId = user.id
-                    container.prefs.region = user.region
-                    onAuthenticated(user)
+                busy = true
+                error = null
+                scope.launch {
+                    runCatching {
+                        if (register) container.api.register(login.trim(), password)
+                        else container.api.login(login.trim(), password)
+                    }.onSuccess { auth ->
+                        container.prefs.authToken = auth.token
+                        container.prefs.currentUserId = auth.user.id
+                        if (auth.user.region.isNotBlank()) container.prefs.region = auth.user.region
+                        onAuthenticated(auth.user)
+                    }.onFailure { e ->
+                        error = e.message ?: "Не удалось связаться с сервером"
+                    }
+                    busy = false
                 }
             },
+            enabled = !busy,
             modifier = Modifier.fillMaxWidth()
         ) {
             Icon(painter = painterResource(if (register) R.drawable.ic_plus else R.drawable.ic_check),
                 contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.size(8.dp))
-            Text(if (register) "Зарегистрироваться" else "Войти")
+            Text(if (busy) "Загрузка..." else if (register) "Зарегистрироваться" else "Войти")
         }
 
         if (register) {

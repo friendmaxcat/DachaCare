@@ -18,8 +18,15 @@ class Preferences(context: Context, private val db: GardenDatabaseHelper) {
             prefs.edit().putLong(KEY_USER_ID, value).apply()
         }
 
+    var authToken: String
+        get() = prefs.getString(KEY_AUTH_TOKEN, "") ?: ""
+        set(value) {
+            prefs.edit().putString(KEY_AUTH_TOKEN, value).apply()
+        }
+
     companion object {
         private const val KEY_REGION = "region"
         private const val KEY_USER_ID = "current_user_id"
+        private const val KEY_AUTH_TOKEN = "auth_token"
     }
 }
