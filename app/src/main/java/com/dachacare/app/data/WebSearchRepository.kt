@@ -201,7 +201,7 @@ class WebSearchRepository(private val context: Context) {
                 }
             )
         }
-        SearchOutcome(
+        return SearchOutcome(
             results = unique,
             suggestedSpacing = extractBestSpacing(unique, cropName)
         )
