@@ -12,7 +12,14 @@ class Preferences(context: Context, private val db: GardenDatabaseHelper) {
             db.putSetting(KEY_REGION, value)
         }
 
+    var currentUserId: Long
+        get() = prefs.getLong(KEY_USER_ID, 0L)
+        set(value) {
+            prefs.edit().putLong(KEY_USER_ID, value).apply()
+        }
+
     companion object {
         private const val KEY_REGION = "region"
+        private const val KEY_USER_ID = "current_user_id"
     }
 }

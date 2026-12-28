@@ -68,3 +68,27 @@ data class TreatmentSeed(
     val timing: String,
     val notes: String = ""
 )
+
+data class UserAccount(
+    val id: Long = 0,
+    val login: String,
+    val passwordHash: String = "",
+    val role: String = "user",
+    val region: String = "",
+    val subscriptionUntil: Long = 0,
+    val createdAt: Long = 0
+) {
+    val isAdmin: Boolean get() = role == "admin"
+}
+
+data class SubscriptionRequest(
+    val id: Long = 0,
+    val userId: Long,
+    val userLogin: String = "",
+    val amount: String,
+    val card: String,
+    val comment: String = "",
+    val status: String = "pending",
+    val createdAt: Long = 0,
+    val reviewedAt: Long = 0
+)

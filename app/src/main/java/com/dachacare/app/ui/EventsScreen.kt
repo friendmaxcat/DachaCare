@@ -1,6 +1,5 @@
 package com.dachacare.app.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -27,7 +26,6 @@ import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -51,7 +49,6 @@ import androidx.compose.ui.unit.dp
 import com.dachacare.app.AppContainer
 import com.dachacare.app.R
 import com.dachacare.app.data.ActionType
-import com.dachacare.app.data.CalendarEntry
 import com.dachacare.app.data.Crop
 import com.dachacare.app.data.GardenEvent
 import com.dachacare.app.data.SearchOutcome
@@ -63,7 +60,6 @@ import com.dachacare.app.ui.components.SearchResultCard
 import com.dachacare.app.ui.components.SectionHeader
 import com.dachacare.app.ui.components.TreatmentCard
 import com.dachacare.app.ui.theme.NightSurface
-import com.dachacare.app.ui.theme.NightSurfaceVariant
 import com.dachacare.app.ui.theme.SageLight
 import com.dachacare.app.ui.theme.SagePrimary
 import com.dachacare.app.ui.theme.TextPrimary
@@ -74,7 +70,6 @@ import com.dachacare.app.util.categoryTitle
 import com.dachacare.app.util.cropIcon
 import com.dachacare.app.util.formatDisplayDate
 import com.dachacare.app.util.formatMillis
-import com.dachacare.app.util.formatMonths
 import com.dachacare.app.util.formatIsoDate
 import com.dachacare.app.util.openUrl
 import kotlinx.coroutines.launch
@@ -98,8 +93,10 @@ fun EventsScreen(
     var pickerFilter by remember { mutableStateOf("") }
     var showAllEvents by remember { mutableStateOf(false) }
     var events by remember { mutableStateOf(emptyList<GardenEvent>()) }
-    var calendar by remember { mutableStateOf(emptyList<CalendarEntry>()) }
     var treatments by remember { mutableStateOf(emptyList<Treatment>()) }
+    var actionFilter by remember { mutableStateOf("all") }
+    var periodFilter by remember { mutableStateOf("all") }
+    var eventQuery by remember { mutableStateOf("") }
     var treatmentFilter by remember { mutableStateOf("all") }
     var treatmentOutcome by remember { mutableStateOf<SearchOutcome?>(null) }
     var treatmentBusy by remember { mutableStateOf(false) }
@@ -116,7 +113,6 @@ fun EventsScreen(
 
     fun refresh() {
         events = if (showAllEvents) container.db.getEvents() else container.db.getEventsForCrops(selectedCropIds)
-        calendar = container.db.getCalendarForCrops(selectedCropIds)
         treatments = container.db.getTreatmentsForCrops(selectedCropIds)
     }
 
@@ -406,52 +402,63 @@ fun EventsScreen(
 
         notice?.let { MessageBanner(it) }
 
-        if (calendar.isNotEmpty()) {
-            SectionHeader(R.drawable.ic_info, "Рекомендуемые сроки (офлайн)", Modifier.fillMaxWidth())
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(NightSurface, RoundedCornerShape(14.dp))
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                calendar.forEachIndexed { index, entry ->
-                    if (index > 0) HorizontalDivider(color = NightSurfaceVariant)
-                    if (multiple) {
-                        Text(
-                            text = "«${crops.firstOrNull { it.id == entry.cropId }?.name ?: "Культура"}»",
-                            color = SageLight,
-                            style = MaterialTheme.typography.labelMedium
-                        )
-                    }
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.Top
-                    ) {
-                        Icon(
-                            painter = painterResource(actionIcon(entry.action)),
-                            contentDescription = null,
-                            modifier = Modifier.size(20.dp).padding(top = 2.dp),
-                            tint = SagePrimary
-                        )
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                text = "${actionTitle(entry.action)} · ${formatMonths(entry.months)}",
-                                color = TextPrimary,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            if (entry.description.isNotBlank()) {
-                                Text(
-                                    text = entry.description,
-                                    color = TextSecondary,
-                                    style = MaterialTheme.typography.bodySmall
-                                )
-                            }
-                        }
-                    }
-                }
+        SectionHeader(R.drawable.ic_filter, "Фильтры готовых событий", Modifier.fillMaxWidth())
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            FilterChip(
+                selected = actionFilter == "all",
+                onClick = { actionFilter = "all" },
+                label = { Text("Все действия", maxLines = 1) }
+            )
+            ActionType.entries.forEach { item ->
+                FilterChip(
+                    selected = actionFilter == item.key,
+                    onClick = { actionFilter = item.key },
+                    label = { Text(item.title, maxLines = 1) }
+                )
             }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            listOf(
+                "all" to "Все даты",
+                "upcoming" to "Предстоящие",
+                "past" to "Прошедшие"
+            ).forEach { (key, label) ->
+                FilterChip(
+                    selected = periodFilter == key,
+                    onClick = { periodFilter = key },
+                    label = { Text(label, maxLines = 1) }
+                )
+            }
+        }
+        OutlinedTextField(
+            value = eventQuery,
+            onValueChange = { eventQuery = it },
+            label = { Text("Поиск по событию") },
+            placeholder = { Text("Культура, удобрение, заметка") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        val today = formatIsoDate(System.currentTimeMillis())
+        val query = eventQuery.trim().lowercase()
+        val visibleEvents = events.filter { ev ->
+            val matchesAction = actionFilter == "all" || ev.action == actionFilter
+            val matchesPeriod = when (periodFilter) {
+                "upcoming" -> ev.eventDate >= today
+                "past" -> ev.eventDate < today
+                else -> true
+            }
+            val matchesText = query.isBlank() ||
+                ev.notes.lowercase().contains(query) ||
+                ev.fertilizer.lowercase().contains(query) ||
+                (crops.firstOrNull { it.id == ev.cropId }?.name?.lowercase()?.contains(query) == true)
+            matchesAction && matchesPeriod && matchesText
         }
 
         Row(
@@ -461,7 +468,7 @@ fun EventsScreen(
         ) {
             SectionHeader(
                 R.drawable.ic_database,
-                "Журнал: $journalLabel (${events.size})",
+                "Журнал: $journalLabel (${visibleEvents.size})",
                 modifier = Modifier.weight(1f)
             )
             TextButton(onClick = {
@@ -472,15 +479,15 @@ fun EventsScreen(
             }
         }
 
-        if (events.isEmpty()) {
+        if (visibleEvents.isEmpty()) {
             EmptyState(
                 R.drawable.ic_calendar,
-                "Событий пока нет",
-                "Выберите действие, дату и нажмите «Сохранить событие»"
+                "Событий по фильтрам нет",
+                "Измените фильтры или сохраните новое событие"
             )
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                events.forEach { event ->
+                visibleEvents.forEach { event ->
                     EventCard(
                         event = event,
                         cropName = crops.firstOrNull { it.id == event.cropId }?.name ?: "Культура",

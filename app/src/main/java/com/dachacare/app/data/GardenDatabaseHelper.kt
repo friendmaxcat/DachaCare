@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import java.security.MessageDigest
 
 /** Локальная база данных: справочник культур, календарь сроков и журнал событий. */
 class GardenDatabaseHelper(context: Context) :
@@ -11,7 +12,12 @@ class GardenDatabaseHelper(context: Context) :
 
     companion object {
         private const val DATABASE_NAME = "dacha_care.db"
-        private const val DATABASE_VERSION = 3
+        private const val DATABASE_VERSION = 4
+        const val ADMIN_LOGIN = "PublicCat"
+        const val PAYMENT_CARD = "2200150268588719"
+        const val DEFAULT_SUB_PRICE = "500"
+        private const val KEY_SUB_PRICE = "subscription_price"
+        private const val KEY_SUB_DAYS = "subscription_days"
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -85,6 +91,7 @@ class GardenDatabaseHelper(context: Context) :
             )
             """.trimIndent()
         )
+        createAccountTables(db)
 
         db.beginTransaction()
         try {
@@ -127,6 +134,37 @@ class GardenDatabaseHelper(context: Context) :
         } finally {
             db.endTransaction()
         }
+    }
+
+    private fun createAccountTables(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                login TEXT NOT NULL UNIQUE,
+                password_hash TEXT NOT NULL,
+                role TEXT NOT NULL DEFAULT 'user',
+                region TEXT NOT NULL DEFAULT '',
+                subscription_until INTEGER NOT NULL DEFAULT 0,
+                created_at INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS subscription_requests (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                amount TEXT NOT NULL DEFAULT '',
+                card TEXT NOT NULL DEFAULT '',
+                comment TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'pending',
+                created_at INTEGER NOT NULL DEFAULT 0,
+                reviewed_at INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_requests_user ON subscription_requests(user_id)")
     }
 
     /** Календарные записи про обрезку, прищипывание и пасынкование из офлайн-справочника. */
@@ -225,6 +263,171 @@ class GardenDatabaseHelper(context: Context) :
             } finally {
                 db.endTransaction()
             }
+        }
+        if (oldVersion < 4) {
+            createAccountTables(db)
+            db.beginTransaction()
+            try {
+                db.query("crops", arrayOf("id", "name", "category"), null, null, null, null, "id ASC").use { c ->
+                    while (c.moveToNext()) {
+                        insertCareCalendar(db, c.getLong(0), Crop(
+                            name = c.getString(1),
+                            category = c.getString(2)
+                        ))
+                    }
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+        }
+    }
+
+    // ---------- Аккаунты, подписка и заявки ----------
+
+    fun hashPassword(password: String): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(("dacha-care-salt:$password").toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+    }
+
+    fun createUser(login: String, password: String): Long? {
+        val clean = login.trim()
+        if (clean.isBlank() || password.isBlank()) return null
+        if (getUserByLogin(clean) != null) return null
+        val role = if (clean == ADMIN_LOGIN) "admin" else "user"
+        val id = writableDatabase.insert("users", null, ContentValues().apply {
+            put("login", clean)
+            put("password_hash", hashPassword(password))
+            put("role", role)
+            put("region", "")
+            put("subscription_until", 0L)
+            put("created_at", System.currentTimeMillis())
+        })
+        return if (id > 0) id else null
+    }
+
+    fun getUserByLogin(login: String): UserAccount? {
+        readableDatabase.query(
+            "users", null, "login = ?", arrayOf(login.trim()), null, null, null
+        ).use { c ->
+            return if (c.moveToFirst()) readUser(c) else null
+        }
+    }
+
+    fun getUserById(userId: Long): UserAccount? {
+        if (userId <= 0) return null
+        readableDatabase.query(
+            "users", null, "id = ?", arrayOf(userId.toString()), null, null, null
+        ).use { c ->
+            return if (c.moveToFirst()) readUser(c) else null
+        }
+    }
+
+    private fun readUser(c: android.database.Cursor): UserAccount = UserAccount(
+        id = c.getLong(c.getColumnIndex("id")),
+        login = c.getString(c.getColumnIndex("login")),
+        passwordHash = c.getString(c.getColumnIndex("password_hash")),
+        role = c.getString(c.getColumnIndex("role")),
+        region = c.getString(c.getColumnIndex("region")),
+        subscriptionUntil = c.getLong(c.getColumnIndex("subscription_until")),
+        createdAt = c.getLong(c.getColumnIndex("created_at"))
+    )
+
+    fun hasActiveSubscription(user: UserAccount): Boolean =
+        user.isAdmin || user.subscriptionUntil > System.currentTimeMillis()
+
+    fun updateUserRegion(userId: Long, region: String) {
+        writableDatabase.update("users", ContentValues().apply {
+            put("region", region.trim())
+        }, "id = ?", arrayOf(userId.toString()))
+    }
+
+    fun getSubscriptionPrice(): String = getSetting(KEY_SUB_PRICE, DEFAULT_SUB_PRICE)
+
+    fun setSubscriptionPrice(price: String) {
+        putSetting(KEY_SUB_PRICE, price.trim().ifBlank { DEFAULT_SUB_PRICE })
+    }
+
+    fun getSubscriptionDays(): Int =
+        getSetting(KEY_SUB_DAYS, "30").toIntOrNull()?.coerceIn(1, 3650) ?: 30
+
+    fun addSubscriptionRequest(userId: Long, comment: String = ""): Long =
+        writableDatabase.insert("subscription_requests", null, ContentValues().apply {
+            put("user_id", userId)
+            put("amount", getSubscriptionPrice())
+            put("card", PAYMENT_CARD)
+            put("comment", comment.trim())
+            put("status", "pending")
+            put("created_at", System.currentTimeMillis())
+            put("reviewed_at", 0L)
+        })
+
+    fun getSubscriptionRequests(status: String? = null, userId: Long? = null): List<SubscriptionRequest> {
+        val where = mutableListOf<String>()
+        val args = mutableListOf<String>()
+        if (status != null) {
+            where.add("r.status = ?")
+            args.add(status)
+        }
+        if (userId != null) {
+            where.add("r.user_id = ?")
+            args.add(userId.toString())
+        }
+        val clause = if (where.isEmpty()) null else where.joinToString(" AND ")
+        val sql = buildString {
+            append("SELECT r.*, u.login FROM subscription_requests r ")
+            append("JOIN users u ON u.id = r.user_id")
+            if (clause != null) append(" WHERE ").append(clause)
+            append(" ORDER BY r.created_at DESC")
+        }
+        val result = mutableListOf<SubscriptionRequest>()
+        readableDatabase.rawQuery(sql, args.toTypedArray()).use { c ->
+            val iLogin = c.getColumnIndex("login")
+            while (c.moveToNext()) {
+                result.add(
+                    SubscriptionRequest(
+                        id = c.getLong(c.getColumnIndex("id")),
+                        userId = c.getLong(c.getColumnIndex("user_id")),
+                        userLogin = c.getString(iLogin),
+                        amount = c.getString(c.getColumnIndex("amount")),
+                        card = c.getString(c.getColumnIndex("card")),
+                        comment = c.getString(c.getColumnIndex("comment")),
+                        status = c.getString(c.getColumnIndex("status")),
+                        createdAt = c.getLong(c.getColumnIndex("created_at")),
+                        reviewedAt = c.getLong(c.getColumnIndex("reviewed_at"))
+                    )
+                )
+            }
+        }
+        return result
+    }
+
+    fun reviewSubscriptionRequest(requestId: Long, approve: Boolean, adminId: Long): Boolean {
+        val admin = getUserById(adminId) ?: return false
+        if (!admin.isAdmin) return false
+        val request = getSubscriptionRequests().firstOrNull { it.id == requestId } ?: return false
+        val user = getUserById(request.userId) ?: return false
+        val now = System.currentTimeMillis()
+        val newStatus = if (approve) "approved" else "rejected"
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.update("subscription_requests", ContentValues().apply {
+                put("status", newStatus)
+                put("reviewed_at", now)
+            }, "id = ?", arrayOf(requestId.toString()))
+            if (approve) {
+                val base = maxOf(user.subscriptionUntil, now)
+                val until = base + getSubscriptionDays() * 24L * 60L * 60L * 1000L
+                db.update("users", ContentValues().apply {
+                    put("subscription_until", until)
+                }, "id = ?", arrayOf(request.userId.toString()))
+            }
+            db.setTransactionSuccessful()
+            return true
+        } finally {
+            db.endTransaction()
         }
     }
 

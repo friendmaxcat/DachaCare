@@ -25,9 +25,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import com.dachacare.app.data.UserAccount
+import com.dachacare.app.ui.AuthScreen
 import com.dachacare.app.ui.CropsScreen
 import com.dachacare.app.ui.EventsScreen
+import com.dachacare.app.ui.ProfileScreen
 import com.dachacare.app.ui.SearchScreen
+import com.dachacare.app.ui.SubscriptionScreen
 import com.dachacare.app.ui.theme.DachaTheme
 import com.dachacare.app.ui.theme.NightSurface
 import com.dachacare.app.ui.theme.TextPrimary
@@ -54,9 +58,31 @@ class MainActivity : ComponentActivity() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DachaAppUi(container: AppContainer) {
+    var account by remember { mutableStateOf(container.db.getUserById(container.prefs.currentUserId)) }
     var tab by remember { mutableStateOf(0) }
     var searchSeed by remember { mutableStateOf<Pair<Long, Int>?>(null) }
     var eventsSeed by remember { mutableStateOf(0L) }
+    val user: UserAccount? = account
+
+    if (user == null) {
+        AuthScreen(
+            container = container,
+            onAuthenticated = { account = it }
+        )
+        return
+    }
+    if (!container.db.hasActiveSubscription(user)) {
+        SubscriptionScreen(
+            container = container,
+            user = user,
+            onAccessGranted = { account = it },
+            onLogout = {
+                container.prefs.currentUserId = 0L
+                account = null
+            }
+        )
+        return
+    }
 
     Scaffold(
         topBar = {
@@ -117,6 +143,17 @@ private fun DachaAppUi(container: AppContainer) {
                     },
                     label = { Text("События") }
                 )
+                NavigationBarItem(
+                    selected = tab == 3,
+                    onClick = { tab = 3 },
+                    icon = {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_info),
+                            contentDescription = null
+                        )
+                    },
+                    label = { Text("Профиль") }
+                )
             }
         }
     ) { padding ->
@@ -146,6 +183,15 @@ private fun DachaAppUi(container: AppContainer) {
                         initialCropId = eventsSeed
                     )
                 }
+                3 -> ProfileScreen(
+                    container = container,
+                    user = user,
+                    onUserChanged = { account = it },
+                    onLogout = {
+                        container.prefs.currentUserId = 0L
+                        account = null
+                    }
+                )
             }
         }
     }
