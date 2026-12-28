@@ -1,6 +1,7 @@
 package com.dachacare.app.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -21,6 +22,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -84,7 +86,9 @@ fun EventsScreen(
     initialCropId: Long = 0L
 ) {
     var crops by remember { mutableStateOf(emptyList<Crop>()) }
-    var selectedCropId by remember { mutableStateOf(initialCropId) }
+    var selectedCropIds by remember {
+        mutableStateOf(if (initialCropId > 0L) setOf(initialCropId) else emptySet<Long>())
+    }
     var action by remember { mutableStateOf(ActionType.SEEDLING) }
     var fertilizer by remember { mutableStateOf("") }
     var notes by remember { mutableStateOf("") }
@@ -105,20 +109,36 @@ fun EventsScreen(
 
     LaunchedEffect(Unit) {
         crops = container.db.getAllCrops()
-        if (selectedCropId == 0L) selectedCropId = crops.firstOrNull()?.id ?: 0L
+        if (selectedCropIds.isEmpty()) {
+            crops.firstOrNull()?.id?.let { selectedCropIds = setOf(it) }
+        }
     }
 
     fun refresh() {
-        events = container.db.getEvents(if (showAllEvents) null else selectedCropId)
-        calendar = if (selectedCropId > 0L) container.db.getCalendar(selectedCropId) else emptyList()
-        treatments = if (selectedCropId > 0L) container.db.getTreatments(selectedCropId) else emptyList()
+        events = if (showAllEvents) container.db.getEvents() else container.db.getEventsForCrops(selectedCropIds)
+        calendar = container.db.getCalendarForCrops(selectedCropIds)
+        treatments = container.db.getTreatmentsForCrops(selectedCropIds)
     }
 
-    LaunchedEffect(selectedCropId, showAllEvents) {
+    LaunchedEffect(selectedCropIds, showAllEvents) {
         refresh()
     }
 
-    val selectedCrop: Crop? = crops.firstOrNull { it.id == selectedCropId }
+    val selectedCrops = crops.filter { it.id in selectedCropIds }
+    val firstCrop = selectedCrops.firstOrNull()
+    val multiple = selectedCrops.size > 1
+    val cropLabel = when {
+        selectedCrops.isEmpty() -> "Культура не выбрана"
+        multiple -> "Выбрано культур: ${selectedCrops.size}"
+        else -> firstCrop!!.name
+    }
+    val journalLabel = when {
+        showAllEvents -> "все культуры"
+        selectedCrops.isEmpty() -> "—"
+        multiple -> selectedCrops.take(2).joinToString(", ") { it.name } +
+            if (selectedCrops.size > 2) " и др." else ""
+        else -> firstCrop!!.name
+    }
 
     Column(
         modifier = Modifier
@@ -134,32 +154,64 @@ fun EventsScreen(
             colors = CardDefaults.cardColors(containerColor = NightSurface),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Icon(
-                    painter = painterResource(cropIcon(selectedCrop?.iconKey ?: "")),
-                    contentDescription = null,
-                    modifier = Modifier.size(24.dp),
-                    tint = SagePrimary
-                )
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = selectedCrop?.name ?: "Культура не выбрана",
-                        color = TextPrimary,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        painter = painterResource(
+                            if (multiple) R.drawable.ic_sprout else cropIcon(firstCrop?.iconKey ?: "")
+                        ),
+                        contentDescription = null,
+                        modifier = Modifier.size(24.dp),
+                        tint = SagePrimary
                     )
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = cropLabel,
+                            color = TextPrimary,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = if (multiple) selectedCrops.joinToString(", ") { it.name }
+                            else firstCrop?.let { categoryTitle(it.category) } ?: "",
+                            color = TextSecondary,
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 2
+                        )
+                    }
+                    TextButton(onClick = { showCropPicker = true }) {
+                        Text("Выбрать")
+                    }
+                }
+                if (multiple) {
                     Text(
-                        text = selectedCrop?.let { categoryTitle(it.category) } ?: "",
-                        color = TextSecondary,
+                        "Событие будет сохранено для каждой выбранной культуры",
+                        color = SageLight,
                         style = MaterialTheme.typography.bodySmall
                     )
-                }
-                TextButton(onClick = { showCropPicker = true }) {
-                    Text("Выбрать")
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        selectedCrops.forEach { crop ->
+                            FilterChip(
+                                selected = true,
+                                onClick = { selectedCropIds = selectedCropIds - crop.id },
+                                label = { Text(crop.name, maxLines = 1) },
+                                trailingIcon = {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_close),
+                                        contentDescription = "Убрать ${crop.name}",
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -206,7 +258,7 @@ fun EventsScreen(
         if (action == ActionType.TREATMENT) {
             SectionHeader(
                 R.drawable.ic_flask,
-                "Что лучше для «${selectedCrop?.name ?: "культуры"}» (офлайн)",
+                "Что лучше для «${firstCrop?.name ?: "культуры"}» (офлайн)",
                 Modifier.fillMaxWidth()
             )
             Row(
@@ -228,25 +280,34 @@ fun EventsScreen(
                     )
                 }
             }
-            treatments
-                .filter { treatmentFilter == "all" || it.purpose == treatmentFilter }
-                .forEach { tr ->
-                    TreatmentCard(
-                        treatment = tr,
-                        onApply = {
-                            fertilizer = it.product
-                            notes = listOfNotNull(
-                                it.target.ifBlank { null },
-                                it.timing.ifBlank { null }
-                            ).joinToString("; ")
-                            notice = "Препарат и заметка подставлены в событие"
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                treatments
+                    .filter { treatmentFilter == "all" || it.purpose == treatmentFilter }
+                    .forEach { tr ->
+                        if (multiple) {
+                            Text(
+                                text = "«${crops.firstOrNull { it.id == tr.cropId }?.name ?: "Культура"}»",
+                                color = SageLight,
+                                style = MaterialTheme.typography.labelMedium
+                            )
                         }
-                    )
-                }
+                        TreatmentCard(
+                            treatment = tr,
+                            onApply = {
+                                fertilizer = it.product
+                                notes = listOfNotNull(
+                                    it.target.ifBlank { null },
+                                    it.timing.ifBlank { null }
+                                ).joinToString("; ")
+                                notice = "Препарат и заметка подставлены в событие"
+                            }
+                        )
+                    }
+            }
 
             Button(
                 onClick = {
-                    val crop = selectedCrop ?: return@Button
+                    val crop = firstCrop ?: return@Button
                     treatmentBusy = true
                     treatmentOutcome = null
                     scope.launch {
@@ -260,12 +321,12 @@ fun EventsScreen(
                         if (res.error != null) notice = res.error
                     }
                 },
-                enabled = !treatmentBusy,
+                enabled = !treatmentBusy && firstCrop != null,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Icon(painter = painterResource(R.drawable.ic_globe), contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.size(8.dp))
-                Text(if (treatmentBusy) "Ищем..." else "Найти обработку в интернете (DuckDuckGo / Википедия)")
+                Text(if (treatmentBusy) "Ищем..." else "Найти обработку в интернете")
             }
             treatmentOutcome?.let { res ->
                 res.results.forEach { item ->
@@ -311,22 +372,29 @@ fun EventsScreen(
 
         Button(
             onClick = {
-                if (selectedCropId == 0L) {
+                if (selectedCropIds.isEmpty()) {
                     notice = "Сначала выберите культуру"
                     return@Button
                 }
-                container.db.addEvent(
-                    GardenEvent(
-                        cropId = selectedCropId,
-                        action = action.key,
-                        fertilizer = fertilizer.trim(),
-                        eventDate = formatIsoDate(dateMillis),
-                        notes = notes.trim()
+                val ids = selectedCropIds.toList()
+                for (cropId in ids) {
+                    container.db.addEvent(
+                        GardenEvent(
+                            cropId = cropId,
+                            action = action.key,
+                            fertilizer = fertilizer.trim(),
+                            eventDate = formatIsoDate(dateMillis),
+                            notes = notes.trim()
+                        )
                     )
-                )
+                }
                 fertilizer = ""
                 notes = ""
-                notice = "Событие «${action.title}» сохранено в журнал"
+                notice = if (ids.size == 1) {
+                    "Событие «${action.title}» сохранено в журнал"
+                } else {
+                    "Событие «${action.title}» сохранено для ${ids.size} культур"
+                }
                 refresh()
             },
             modifier = Modifier.fillMaxWidth()
@@ -349,6 +417,13 @@ fun EventsScreen(
             ) {
                 calendar.forEachIndexed { index, entry ->
                     if (index > 0) HorizontalDivider(color = NightSurfaceVariant)
+                    if (multiple) {
+                        Text(
+                            text = "«${crops.firstOrNull { it.id == entry.cropId }?.name ?: "Культура"}»",
+                            color = SageLight,
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.Top
@@ -386,7 +461,7 @@ fun EventsScreen(
         ) {
             SectionHeader(
                 R.drawable.ic_database,
-                "Журнал: ${if (showAllEvents) "все культуры" else selectedCrop?.name ?: "—"} (${events.size})",
+                "Журнал: $journalLabel (${events.size})",
                 modifier = Modifier.weight(1f)
             )
             TextButton(onClick = {
@@ -445,9 +520,15 @@ fun EventsScreen(
         }
         AlertDialog(
             onDismissRequest = { showCropPicker = false },
-            title = { Text("Выберите культуру") },
+            title = { Text("Выберите культуры") },
             text = {
                 Column {
+                    Text(
+                        "Можно отметить сразу несколько культур: одно событие будет добавлено каждой из них.",
+                        color = TextSecondary,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Spacer(Modifier.height(8.dp))
                     OutlinedTextField(
                         value = pickerFilter,
                         onValueChange = { pickerFilter = it },
@@ -455,25 +536,50 @@ fun EventsScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Spacer(Modifier.height(8.dp))
-                    LazyColumn(modifier = Modifier.heightIn(max = 320.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = { selectedCropIds = crops.map { it.id }.toSet() }) {
+                            Text("Выбрать все")
+                        }
+                        TextButton(onClick = { selectedCropIds = emptySet() }) {
+                            Text("Сбросить")
+                        }
+                    }
+                    LazyColumn(modifier = Modifier.heightIn(max = 300.dp)) {
                         items(filtered, key = { it.id }) { item ->
-                            TextButton(
-                                onClick = {
-                                    selectedCropId = item.id
-                                    showCropPicker = false
-                                },
-                                modifier = Modifier.fillMaxWidth()
+                            val checked = item.id in selectedCropIds
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        selectedCropIds = if (checked) selectedCropIds - item.id
+                                        else selectedCropIds + item.id
+                                    }
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
+                                Checkbox(
+                                    checked = checked,
+                                    onCheckedChange = {
+                                        selectedCropIds = if (checked) selectedCropIds - item.id
+                                        else selectedCropIds + item.id
+                                    }
+                                )
                                 Text(item.name, color = TextPrimary, modifier = Modifier.weight(1f))
-                                Text(categoryTitle(item.category), color = TextSecondary, style = MaterialTheme.typography.labelSmall)
+                                Text(
+                                    categoryTitle(item.category),
+                                    color = TextSecondary,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
                             }
                         }
                     }
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showCropPicker = false }) { Text("Закрыть") }
+                TextButton(onClick = { showCropPicker = false }) { Text("Готово") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCropPicker = false }) { Text("Отмена") }
             }
         )
     }

@@ -45,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.dachacare.app.AppContainer
 import com.dachacare.app.R
+import com.dachacare.app.data.CareSeedData
 import com.dachacare.app.data.Crop
 import com.dachacare.app.data.SearchOutcome
 import com.dachacare.app.data.Treatment
@@ -81,6 +82,8 @@ private val CATEGORIES = listOf(
 private const val MODE_SPACING = 0
 private const val MODE_VARIETY = 1
 private const val MODE_ADVICE = 2
+private const val MODE_PRUNING = 3
+private const val MODE_GROWTH = 4
 
 @Composable
 fun CropsScreen(
@@ -179,6 +182,17 @@ fun CropsScreen(
                 body = "Почва: ${active.soil.ifBlank { "—" }}\n" +
                     "Уход: ${active.careNotes.ifBlank { "—" }}\n" +
                     "Сбор / цветение: ${formatMonths(active.harvestMonths)}"
+            )
+            val careGuide = CareSeedData.guideFor(active)
+            InfoBox(
+                icon = R.drawable.ic_pruning,
+                title = "Обрезка (${formatMonths(careGuide.pruningMonths)})",
+                body = careGuide.pruning
+            )
+            InfoBox(
+                icon = R.drawable.ic_pinching,
+                title = "Уход в период роста: прищипывание, пасынки (${formatMonths(careGuide.growthMonths)})",
+                body = careGuide.growthCare
             )
 
             SectionHeader(R.drawable.ic_calendar, "Календарь событий по культуре", Modifier.fillMaxWidth())
@@ -364,7 +378,49 @@ fun CropsScreen(
             ) {
                 Icon(painter = painterResource(R.drawable.ic_globe), contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.size(8.dp))
-                Text("Информация о выращивании (DuckDuckGo / Википедия)")
+                Text("Информация о выращивании (поиск в интернете)")
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = {
+                        lastMode = MODE_PRUNING
+                        busy = true
+                        notice = null
+                        outcome = null
+                        scope.launch {
+                            val res = container.searchRepository.searchPruning(active, region)
+                            outcome = res
+                            busy = false
+                            if (res.error != null) notice = res.error
+                        }
+                    },
+                    enabled = !busy,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(painter = painterResource(R.drawable.ic_pruning), contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(6.dp))
+                    Text("Обрезка", maxLines = 1)
+                }
+                Button(
+                    onClick = {
+                        lastMode = MODE_GROWTH
+                        busy = true
+                        notice = null
+                        outcome = null
+                        scope.launch {
+                            val res = container.searchRepository.searchGrowthCare(active, region)
+                            outcome = res
+                            busy = false
+                            if (res.error != null) notice = res.error
+                        }
+                    },
+                    enabled = !busy,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(painter = painterResource(R.drawable.ic_pinching), contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(6.dp))
+                    Text("Пасынки", maxLines = 1)
+                }
             }
 
             if (busy) {

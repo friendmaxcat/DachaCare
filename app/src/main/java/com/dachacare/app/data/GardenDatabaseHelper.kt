@@ -11,7 +11,7 @@ class GardenDatabaseHelper(context: Context) :
 
     companion object {
         private const val DATABASE_NAME = "dacha_care.db"
-        private const val DATABASE_VERSION = 2
+        private const val DATABASE_VERSION = 3
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -116,6 +116,7 @@ class GardenDatabaseHelper(context: Context) :
                 insertCalendar(db, cropId, ActionType.PLANTING.key,
                     if (crop.category == "fruit") crop.seedMonths else harvestMonthsForPlanting(crop.seedMonths),
                     if (crop.category == "fruit") "Высадка саженца на постоянное место" else "Высадка рассады в открытый грунт или теплицу")
+                insertCareCalendar(db, cropId, crop)
                 insertCalendar(db, cropId, ActionType.TREATMENT.key, treatmentMonths,
                     "Профилактическая обработка и подкормка по потребности")
                 insertCalendar(db, cropId, ActionType.HARVEST.key, crop.harvestMonths,
@@ -126,6 +127,18 @@ class GardenDatabaseHelper(context: Context) :
         } finally {
             db.endTransaction()
         }
+    }
+
+    /** Календарные записи про обрезку, прищипывание и пасынкование из офлайн-справочника. */
+    private fun insertCareCalendar(db: SQLiteDatabase, cropId: Long, crop: Crop) {
+        val guide = CareSeedData.guideFor(crop)
+        db.delete("crop_calendar", "crop_id = ? AND action IN (?, ?)", arrayOf(
+            cropId.toString(),
+            ActionType.PRUNING.key,
+            ActionType.GROWTH_CARE.key
+        ))
+        insertCalendar(db, cropId, ActionType.GROWTH_CARE.key, guide.growthMonths, guide.growthCare)
+        insertCalendar(db, cropId, ActionType.PRUNING.key, guide.pruningMonths, guide.pruning)
     }
 
     private fun seedTreatments(db: SQLiteDatabase) {
@@ -192,6 +205,22 @@ class GardenDatabaseHelper(context: Context) :
             db.beginTransaction()
             try {
                 seedTreatments(db)
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+        }
+        if (oldVersion < 3) {
+            db.beginTransaction()
+            try {
+                db.query("crops", arrayOf("id", "name", "category"), null, null, null, null, "id ASC").use { c ->
+                    while (c.moveToNext()) {
+                        insertCareCalendar(db, c.getLong(0), Crop(
+                            name = c.getString(1),
+                            category = c.getString(2)
+                        ))
+                    }
+                }
                 db.setTransactionSuccessful()
             } finally {
                 db.endTransaction()
@@ -278,6 +307,38 @@ class GardenDatabaseHelper(context: Context) :
         return result
     }
 
+    /** Журнал сразу по нескольким выбранным культурам. */
+    fun getEventsForCrops(cropIds: Collection<Long>, action: String? = null): List<GardenEvent> {
+        if (cropIds.isEmpty()) return emptyList()
+        val ids = cropIds.distinct()
+        val placeholders = ids.joinToString(",") { "?" }
+        val where = mutableListOf("crop_id IN ($placeholders)")
+        val args = ids.map { it.toString() }.toMutableList()
+        if (action != null) {
+            where.add("action = ?")
+            args.add(action)
+        }
+        val result = mutableListOf<GardenEvent>()
+        readableDatabase.query(
+            "events", null, where.joinToString(" AND "), args.toTypedArray(), null, null,
+            "event_date DESC, id DESC"
+        ).use { c ->
+            while (c.moveToNext()) {
+                result.add(
+                    GardenEvent(
+                        id = c.getLong(c.getColumnIndex("id")),
+                        cropId = c.getLong(c.getColumnIndex("crop_id")),
+                        action = c.getString(c.getColumnIndex("action")),
+                        fertilizer = c.getString(c.getColumnIndex("fertilizer")),
+                        eventDate = c.getString(c.getColumnIndex("event_date")),
+                        notes = c.getString(c.getColumnIndex("notes"))
+                    )
+                )
+            }
+        }
+        return result
+    }
+
     fun addEvent(event: GardenEvent): Long = writableDatabase.insert("events", null, ContentValues().apply {
         put("crop_id", event.cropId)
         put("action", event.action)
@@ -311,6 +372,9 @@ class GardenDatabaseHelper(context: Context) :
         return result
     }
 
+    fun getCalendarForCrops(cropIds: Collection<Long>): List<CalendarEntry> =
+        cropIds.distinct().flatMap { getCalendar(it) }
+
     fun getTreatments(cropId: Long): List<Treatment> {
         val result = mutableListOf<Treatment>()
         readableDatabase.query(
@@ -333,6 +397,9 @@ class GardenDatabaseHelper(context: Context) :
         }
         return result
     }
+
+    fun getTreatmentsForCrops(cropIds: Collection<Long>): List<Treatment> =
+        cropIds.distinct().flatMap { getTreatments(it) }
 
     fun getSetting(key: String, default: String = ""): String {
         readableDatabase.query(

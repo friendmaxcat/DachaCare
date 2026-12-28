@@ -70,8 +70,8 @@ private fun DachaAppUi(container: AppContainer) {
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = NightSurface
                 ),
-                navigationIcon = {
-                    if (tab != 0) {
+                navigationIcon = if (tab != 0) {
+                    {
                         IconButton(onClick = { tab = 0 }) {
                             Icon(
                                 painter = painterResource(R.drawable.ic_arrow_back),
@@ -79,7 +79,7 @@ private fun DachaAppUi(container: AppContainer) {
                             )
                         }
                     }
-                }
+                } else null
             )
         },
         bottomBar = {

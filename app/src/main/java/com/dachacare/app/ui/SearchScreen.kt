@@ -1,5 +1,6 @@
 package com.dachacare.app.ui
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -62,6 +63,8 @@ private const val MODE_VARIETY = 1
 private const val MODE_GENERAL = 2
 private const val MODE_ADVICE = 3
 private const val MODE_TREATMENT = 4
+private const val MODE_PRUNING = 5
+private const val MODE_GROWTH = 6
 
 @Composable
 fun SearchScreen(
@@ -73,7 +76,7 @@ fun SearchScreen(
     val scope = rememberCoroutineScope()
     var crops by remember { mutableStateOf(emptyList<Crop>()) }
     var selectedCropId by remember { mutableStateOf(initialCropId) }
-    var mode by remember { mutableStateOf(initialMode.coerceIn(0, 4)) }
+    var mode by remember { mutableStateOf(initialMode.coerceIn(0, 6)) }
     var region by remember { mutableStateOf(container.prefs.region) }
     var freeQuery by remember { mutableStateOf("") }
     var outcome by remember { mutableStateOf<SearchOutcome?>(null) }
@@ -98,6 +101,10 @@ fun SearchScreen(
             region.ifBlank { "(без региона)" }
         MODE_TREATMENT -> "${selectedCrop?.name ?: "Культура"} лучшая обработка удобрение от вредителей и болезней " +
             region.ifBlank { "(без региона)" }
+        MODE_PRUNING -> "${selectedCrop?.name ?: "Культура"} обрезка когда и как правильно схема и сроки " +
+            region.ifBlank { "(без региона)" }
+        MODE_GROWTH -> "${selectedCrop?.name ?: "Культура"} прищипывание пасынкование уход во время роста " +
+            region.ifBlank { "(без региона)" }
         else -> freeQuery.ifBlank { "Введите вопрос о выращивании" }
     }
 
@@ -116,7 +123,7 @@ fun SearchScreen(
         )
 
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             FilterChip(
@@ -143,6 +150,21 @@ fun SearchScreen(
                 selected = mode == MODE_GENERAL,
                 onClick = { mode = MODE_GENERAL; outcome = null; notice = null },
                 label = { Text("Вопрос", maxLines = 1) }
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            FilterChip(
+                selected = mode == MODE_PRUNING,
+                onClick = { mode = MODE_PRUNING; outcome = null; notice = null },
+                label = { Text("Обрезка", maxLines = 1) }
+            )
+            FilterChip(
+                selected = mode == MODE_GROWTH,
+                onClick = { mode = MODE_GROWTH; outcome = null; notice = null },
+                label = { Text("Прищипка / пасынки", maxLines = 1) }
             )
         }
 
@@ -238,6 +260,14 @@ fun SearchScreen(
                             selectedCrop ?: Crop(name = "растения", category = "vegetable"),
                             region,
                             "all"
+                        )
+                        MODE_PRUNING -> container.searchRepository.searchPruning(
+                            selectedCrop ?: Crop(name = "растения", category = "vegetable"),
+                            region
+                        )
+                        MODE_GROWTH -> container.searchRepository.searchGrowthCare(
+                            selectedCrop ?: Crop(name = "растения", category = "vegetable"),
+                            region
                         )
                         else -> {
                             if (freeQuery.isBlank()) {
