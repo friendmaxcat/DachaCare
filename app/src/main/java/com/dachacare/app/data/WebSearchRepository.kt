@@ -20,9 +20,10 @@ import java.util.concurrent.TimeUnit
  * Поиск в интернете выполняется ТОЛЬКО по явному запросу пользователя.
  * Приложение полностью работает офлайн: база культур и календарь хранятся в SQLite.
  *
- *Онлайн-поиск не использует API-ключи и не привязан к Википедии:
- * Яндекс → Google → Bing → DuckDuckGo. Все результаты проходят проверку на соответствие
- * запросу, чтобы не показывать случайные страницы («фигню не по теме»).
+ * Онлайн-поиск не использует API-ключи и не привязан к Википедии:
+ * Яндекс → DuckDuckGo → Bing → DuckDuckGo Lite → Google.
+ * Результаты ранжируются по совпадению с культурой (с учётом синонимов и форм слова)
+ * и темой запроса, чтобы не показывать страницы не по теме.
  */
 class WebSearchRepository(private val context: Context) {
 
@@ -34,8 +35,8 @@ class WebSearchRepository(private val context: Context) {
 
     suspend fun searchSpacing(crop: Crop, region: String = ""): SearchOutcome {
         val topics = listOf(
-            "${crop.name} расстояние между растениями при посадке схема посадки",
-            "${crop.name} схема посадки расстояние см",
+            "${crop.name} расстояние между растениями",
+            "${crop.name} схема посадки см",
             "${crop.name} посадка расстояние между кустами"
         )
         return searchCropTopics(crop, region, topics)
@@ -44,18 +45,19 @@ class WebSearchRepository(private val context: Context) {
     suspend fun searchVarieties(crop: Crop, region: String): SearchOutcome {
         val where = region.ifBlank { "средняя полоса" }
         val topics = listOf(
-            "лучшие сорта ${crop.name} для $where отзывы",
-            "какие сорта ${crop.name} выбрать для $where"
+            "лучшие сорта ${crop.name} для $where",
+            "сорта ${crop.name} $where",
+            "лучшие сорта ${crop.name}"
         )
-        return search(listOf("${crop.name} лучшие сорта $where"), crop.name)
+        return searchCropTopics(crop, "", topics)
     }
 
     /** Информация о выращивании конкретной культуры: уход, схема, лучшие практики. */
     suspend fun searchCropAdvice(crop: Crop, region: String): SearchOutcome {
         val topics = listOf(
-            "${crop.name} выращивание уход посадка советы",
-            "${crop.name} уход в открытом грунте и теплице",
-            "${crop.name} агротехника выращивания"
+            "${crop.name} выращивание уход",
+            "${crop.name} агротехника выращивания",
+            "${crop.name} уход в открытом грунте"
         )
         return searchCropTopics(crop, region, topics)
     }
@@ -63,9 +65,9 @@ class WebSearchRepository(private val context: Context) {
     /** Поиск рекомендаций по обрезке конкретной культуры. */
     suspend fun searchPruning(crop: Crop, region: String): SearchOutcome {
         val topics = listOf(
-            "${crop.name} обрезка когда как правильно схема сроки",
-            "${crop.name} формирующая и санитарная обрезка",
-            "${crop.name} обрезка весной осенью советы"
+            "${crop.name} обрезка сроки схема",
+            "${crop.name} обрезка весной",
+            "${crop.name} правильная обрезка"
         )
         return searchCropTopics(crop, region, topics)
     }
@@ -73,9 +75,9 @@ class WebSearchRepository(private val context: Context) {
     /** Поиск по уходу в период роста: прищипывание, пасынкование, пикировка. */
     suspend fun searchGrowthCare(crop: Crop, region: String): SearchOutcome {
         val topics = listOf(
-            "${crop.name} прищипывание пасынкование уход во время роста",
-            "${crop.name} пасынки прищипка формирование куста",
-            "${crop.name} пикировка уход рассада рост"
+            "${crop.name} прищипывание пасынки",
+            "${crop.name} пасынкование",
+            "${crop.name} прищипка уход во время роста"
         )
         return searchCropTopics(crop, region, topics)
     }
@@ -83,12 +85,12 @@ class WebSearchRepository(private val context: Context) {
     /** Поиск лучшей обработки для культуры: цель роста / вредители / болезни. */
     suspend fun searchTreatment(crop: Crop, region: String, purpose: String = ""): SearchOutcome {
         val goal = when (purpose) {
-            "growth" -> "удобрение для роста и развития"
+            "growth" -> "удобрение для роста"
             "pests" -> "обработка от вредителей"
             "diseases" -> "обработка от болезней"
-            else -> "обработка удобрение и защита от вредителей"
+            else -> "обработка удобрение защита"
         }
-        return searchCropTopics(crop, region, listOf("${crop.name} $goal что лучше"))
+        return searchCropTopics(crop, region, listOf("${crop.name} $goal"))
     }
 
     suspend fun searchGeneral(query: String): SearchOutcome = search(listOf(query.trim()), null)
@@ -102,8 +104,8 @@ class WebSearchRepository(private val context: Context) {
     }
 
     /**
-     * Сначала пробуем точный запрос с регионом; если по теме ничего не нашлось —
-     * повторяем более короткие формулировки (слишком длинный запрос часто даёт 0 результатов).
+     * Сначала пробуем короткий запрос с укороченным названием региона (одно слово),
+     * затем те же формулировки без региона: длинные запросы часто дают 0 результатов.
      */
     private suspend fun searchCropTopics(
         crop: Crop,
@@ -113,8 +115,9 @@ class WebSearchRepository(private val context: Context) {
         if (!isOnline()) return@withContext offlineOutcome()
 
         val queries = linkedSetOf<String>()
-        if (region.isNotBlank()) {
-            topics.forEach { queries.add("$it ${region.trim()}") }
+        val shortRegion = region.trim().split(' ').firstOrNull { it.length >= 4 }
+        if (!shortRegion.isNullOrBlank()) {
+            topics.forEach { queries.add("$it $shortRegion") }
         }
         topics.forEach { queries.add(it) }
 
@@ -148,25 +151,34 @@ class WebSearchRepository(private val context: Context) {
         if (query.isBlank()) return SearchOutcome(error = "Введите запрос для поиска")
 
         val queryTokens = keywords(query)
-        val found = mutableListOf<SearchResult>()
+        val scored = LinkedHashMap<String, Pair<Int, SearchResult>>()
         var lastError: String? = null
         var captchaSeen = false
 
         val providers: List<Pair<String, (String) -> List<SearchResult>>> = listOf(
             "Yandex" to { q -> yandex(q) },
-            "Google" to { q -> google(q) },
-            "Bing" to { q -> bing(q) },
             "DuckDuckGo" to { q -> duckDuckGoHtml(q) },
-            "DuckDuckGo Lite" to { q -> duckDuckGoLite(q) }
+            "Bing" to { q -> bing(q) },
+            "DuckDuckGo Lite" to { q -> duckDuckGoLite(q) },
+            "Google" to { q -> google(q) }
         )
 
         for ((_, provider) in providers) {
             try {
                 val raw = provider(query)
-                val relevant = raw.filter { isRelevant(it, queryTokens, cropName) }
-                found.addAll(relevant)
-                // Этого достаточно: не дёргаем остальные поисковики без нужды.
-                if (found.distinctBy { it.url }.size >= 5) break
+                for (item in raw) {
+                    val score = relevanceScore(item, queryTokens, cropName)
+                    if (score <= 0) continue
+                    val key = normalizeUrl(item.url)
+                    val enriched = item.copy(
+                        spacing = item.spacing ?: extractFirstSpacing("${item.title}. ${item.snippet}")
+                    )
+                    val prev = scored[key]
+                    if (prev == null || score > prev.first) {
+                        scored[key] = score to enriched
+                    }
+                }
+                if (scored.size >= 6) break
             } catch (e: Exception) {
                 val msg = e.message.orEmpty()
                 if (msg.contains("проверку браузера", ignoreCase = true)) captchaSeen = true
@@ -174,9 +186,10 @@ class WebSearchRepository(private val context: Context) {
             }
         }
 
-        val unique = found
-            .distinctBy { normalizeUrl(it.url) }
+        val unique = scored.entries
+            .sortedByDescending { it.value.first }
             .take(14)
+            .map { it.value.second }
         if (unique.isEmpty()) {
             return SearchOutcome(
                 error = when {
@@ -204,9 +217,11 @@ class WebSearchRepository(private val context: Context) {
     private fun yandex(query: String): List<SearchResult> {
         val url = "https://yandex.ru/search/?text=" + enc(query) + "&lr=213"
         val doc = Jsoup.parse(fetchText(url), "https://yandex.ru/")
-        rejectCaptcha(doc.text())
+        val items = doc.select("li.serp-item")
+        rejectCaptcha(doc.text(), items.size)
         val results = mutableListOf<SearchResult>()
-        for (item in doc.select("li.serp-item")) {
+        for (item in items) {
+            if (item.attr("data-fast") == "2") continue // рекламные блоки
             var title = ""
             var snippet = ""
             var href = ""
@@ -222,17 +237,26 @@ class WebSearchRepository(private val context: Context) {
                     if (href.startsWith("//")) href = "https:$href"
                 }
             }
-            if (title.isEmpty()) {
-                val link = item.selectFirst("a.organic__url-link, h2 a, a.Link_theme_normal")
-                    ?: continue
-                title = link.text().trim()
+            if (href.isEmpty()) {
+                val link = item.selectFirst(
+                    "a.OrganicTitle-Link, a.organic__url-link, h2 a, a.Link_theme_normal"
+                ) ?: continue
                 href = link.absUrl("href")
-                snippet = item.selectFirst(
-                    "div.organic__text, span.organic__snippet, div.OrganicSnippet, div.snippet"
-                )?.text()?.trim().orEmpty()
+                title = (link.selectFirst("h2") ?: link).text().trim()
+                val clean = item.clone() as Element
+                clean.select("script, style, button, nav, aside").remove()
+                val fullText = clean.text().replace('\u00a0', ' ').trim()
+                snippet = if (title.isNotBlank() && fullText.startsWith(title)) {
+                    fullText.removePrefix(title).trim()
+                } else {
+                    fullText
+                }
+                if (snippet.length > 400) snippet = snippet.take(400)
             }
             if (title.isBlank() || !href.startsWith("http")) continue
-            results.add(SearchResult(title, snippet, href, hostOf(href), extractFirstSpacing(snippet)))
+            val host = hostOf(href)
+            if (host.contains("yandex.ru")) continue
+            results.add(SearchResult(title, snippet, href, host, extractFirstSpacing("$title. $snippet")))
             if (results.size >= 10) break
         }
         return results
@@ -241,9 +265,10 @@ class WebSearchRepository(private val context: Context) {
     private fun google(query: String): List<SearchResult> {
         val url = "https://www.google.com/search?q=" + enc(query) + "&hl=ru&num=10&gbv=1"
         val doc = Jsoup.parse(fetchText(url), "https://www.google.com/")
-        rejectCaptcha(doc.text())
+        val blocks = doc.select("div.MjjYud, div.g, div.tF2Cxc")
+        rejectCaptcha(doc.text(), blocks.size)
         val results = mutableListOf<SearchResult>()
-        for (block in doc.select("div.MjjYud, div.g, div.tF2Cxc")) {
+        for (block in blocks) {
             val h3 = block.selectFirst("h3") ?: continue
             val link = h3.parent()?.takeIf { it.tagName() == "a" }
                 ?: block.selectFirst("a[href]") ?: continue
@@ -266,9 +291,10 @@ class WebSearchRepository(private val context: Context) {
     private fun bing(query: String): List<SearchResult> {
         val url = "https://www.bing.com/search?q=" + enc(query) + "&mkt=ru-RU&setlang=ru&cc=RU"
         val doc = Jsoup.parse(fetchText(url), "https://www.bing.com/")
-        rejectCaptcha(doc.text())
+        val blocks = doc.select("li.b_algo")
+        rejectCaptcha(doc.text(), blocks.size)
         val results = mutableListOf<SearchResult>()
-        for (block in doc.select("li.b_algo")) {
+        for (block in blocks) {
             val link = block.selectFirst("h2 a") ?: continue
             val title = link.text().trim()
             val href = resolveBingLink(link.absUrl("href"))
@@ -284,9 +310,10 @@ class WebSearchRepository(private val context: Context) {
     private fun duckDuckGoHtml(query: String): List<SearchResult> {
         val url = "https://html.duckduckgo.com/html/?q=" + enc(query)
         val doc = Jsoup.parse(fetchText(url), "https://html.duckduckgo.com/html/")
-        rejectCaptcha(doc.text())
+        val blocks = doc.select("div.result")
+        rejectCaptcha(doc.text(), blocks.size)
         val results = mutableListOf<SearchResult>()
-        for (block in doc.select("div.result")) {
+        for (block in blocks) {
             val link = block.selectFirst("a.result__a") ?: continue
             val title = link.text().trim()
             val href = resolveLink(link)
@@ -301,7 +328,8 @@ class WebSearchRepository(private val context: Context) {
     private fun duckDuckGoLite(query: String): List<SearchResult> {
         val url = "https://lite.duckduckgo.com/lite/?q=" + enc(query)
         val doc = Jsoup.parse(fetchText(url), "https://lite.duckduckgo.com/lite/")
-        rejectCaptcha(doc.text())
+        val links = doc.select("a.result-link")
+        rejectCaptcha(doc.text(), links.size)
         val rows = doc.select("tr")
         val results = mutableListOf<SearchResult>()
         for (i in rows.indices) {
@@ -332,7 +360,9 @@ class WebSearchRepository(private val context: Context) {
         }
     }
 
-    private fun rejectCaptcha(text: String) {
+    /** Проверку браузера считаем причиной сбоя только если страница не содержит результатов. */
+    private fun rejectCaptcha(text: String, resultElements: Int) {
+        if (resultElements >= 3) return
         val lower = text.lowercase()
         if (CAPTCHA_MARKERS.any { lower.contains(it) }) {
             throw IOException("поисковая система требует проверку браузера")
@@ -373,45 +403,105 @@ class WebSearchRepository(private val context: Context) {
         return if (decoded != null && decoded.startsWith("http")) decoded else raw
     }
 
-    // ---------- Фильтрация по теме ----------
+    // ---------- Фильтрация и ранжирование по теме ----------
 
-    /** Убираем Википедию, служебные страницы поисковиков и нерелевантные результаты. */
-    private fun isRelevant(result: SearchResult, queryTokens: Set<String>, cropName: String?): Boolean {
+    /**
+     * Убираем Википедию, служебные страницы поисковиков и нерелевантные результаты.
+     * Возвращает 0, если результат нужно отбросить, или оценку соответствия (чем выше, тем лучше).
+     */
+    private fun relevanceScore(
+        result: SearchResult,
+        queryTokens: Set<String>,
+        cropName: String?
+    ): Int {
         val host = hostOf(result.url).lowercase()
-        if (host.contains("wikipedia.org") || result.title.contains("Википедия", ignoreCase = true)) {
-            return false
-        }
-        if (host.contains("duckduckgo.com") || host.contains("bing.com") ||
-            host.contains("yandex.ru/search") || host.contains("google.com/search")
-        ) return false
-        if (result.title.isBlank()) return false
+        if (BLOCKED_HOST_PARTS.any { host.contains(it) }) return 0
+        val lowerTitle = result.title.lowercase()
+        if (lowerTitle.contains("википедия") || lowerTitle.contains("wikipedia")) return 0
+        if (result.title.isBlank()) return 0
 
         val haystack = normalize("${result.title} ${result.snippet} ${host.replace('.', ' ')}")
-        if (haystack.isBlank()) return false
+        if (haystack.isBlank()) return 0
 
         if (cropName != null) {
-            val cropTokens = keywords(cropName)
-            val cropHits = cropTokens.count { containsStem(haystack, it) }
-            if (cropTokens.isNotEmpty() && cropHits == 0) return false
-            val topicTokens = queryTokens.filterNot { it in cropTokens }
-            val topicHits = topicTokens.count { containsStem(haystack, it) }
-            return topicTokens.isEmpty() || topicHits > 0
+            // Культура должна упоминаться в заголовке/описании — прямо, в другой форме
+            // или под синонимом (томат ↔ помидор, огурец ↔ огурцы и т. д.).
+            val cropTerms = cropTerms(cropName)
+            val cropHits = cropTerms.count { haystack.contains(it) }
+            if (cropHits == 0) return 0
+            var score = 3 + minOf(cropHits, 2)
+
+            val cropOwnVariants = cropName.split(' ')
+                .flatMap { stemVariants(it) }
+                .toSet()
+            val topicTokens = queryTokens.filterNot { token ->
+                cropOwnVariants.any { it == token || it.startsWith(token) || token.startsWith(it) } ||
+                    isRegionToken(token)
+            }
+            // Регион влияет на порядок, но не отбрасывает полезную страницу.
+            val topicHits = topicTokens.count { containsAnyVariant(haystack, it) }
+            if (topicTokens.isNotEmpty() && topicHits == 0) return 0
+            score += topicHits * 2
+            val regionContext = normalize("$lowerTitle ${result.snippet}")
+            if (REGION_HINTS.any { regionContext.contains(it) }) {
+                score += 2
+            }
+            return score.coerceAtLeast(1)
         }
 
-        val required = minOf(2, queryTokens.size)
-        return queryTokens.count { containsStem(haystack, it) } >= required.coerceAtLeast(1)
+        val hits = queryTokens.count { containsAnyVariant(haystack, it) }
+        val required = if (queryTokens.size <= 2) 1 else minOf(2, queryTokens.size)
+        if (hits < required) return 0
+        return 1 + hits * 2
     }
+
+    /** Все формы слов названия культуры и их синонимы (нормализованные основы). */
+    private fun cropTerms(cropName: String): Set<String> {
+        val terms = mutableSetOf<String>()
+        val words = normalize(cropName).split(' ').filter { it.length >= 3 }
+        for (word in words) {
+            val forms = stemVariants(word)
+            terms.addAll(forms)
+            SYNONYMS[word]?.let { terms.addAll(it) }
+            for ((key, values) in SYNONYMS) {
+                if (stemVariants(key).any { it in forms }) {
+                    terms.addAll(values)
+                }
+            }
+        }
+        return terms.filter { it.length >= 3 }.toSet()
+    }
+
+    /** Основы слова для сопоставления падежей и числа: «огурец» ↔ «огурцы», «яблоня» ↔ «яблони». */
+    private fun stemVariants(word: String): Set<String> {
+        val w = normalize(word)
+        if (w.length < 3) return emptySet()
+        val result = mutableSetOf(w)
+        for (ending in ENDINGS) {
+            if (w.endsWith(ending) && w.length - ending.length >= 4) {
+                result.add(w.dropLast(ending.length))
+                break
+            }
+        }
+        if (w.length >= 6) result.add(w.take(5))
+        if (w.length >= 6 && (w.endsWith("ец") || w.endsWith("ок"))) result.add(w.dropLast(2))
+        if (w.length >= 6 && w.endsWith("ц")) result.add(w.dropLast(1))
+        return result
+    }
+
+    private fun containsAnyVariant(haystack: String, token: String): Boolean =
+        stemVariants(token).any { haystack.contains(it) }
+
+    private fun isRegionToken(token: String): Boolean =
+        REGION_WORDS.any { region ->
+            stemVariants(region).any { it == token || it.startsWith(token) || token.startsWith(it) }
+        }
 
     private fun keywords(text: String): Set<String> =
         normalize(text)
             .split(' ')
             .filter { it.length >= 3 && it !in STOPWORDS }
             .toSet()
-
-    private fun containsStem(haystack: String, token: String): Boolean {
-        val stem = token.take(maxOf(3, minOf(token.length, 6)))
-        return haystack.contains(stem)
-    }
 
     private fun normalize(text: String): String =
         text.lowercase()
@@ -477,14 +567,67 @@ class WebSearchRepository(private val context: Context) {
         private val CAPTCHA_MARKERS = listOf(
             "anomaly-modal", "challenge-form", "bots use duckduckgo",
             "подтвердите, что вы не робот", "проверка браузера", "проверку браузера",
-            "verifying your browser", "checking your browser", "javascript is required to complete this challenge",
+            "verifying your browser", "checking your browser",
+            "javascript is required to complete this challenge",
             "sorry/index", "security check", "captcha", "robot check"
+        )
+        private val BLOCKED_HOST_PARTS = listOf(
+            "wikipedia.org", "wikipedia", "wikimedia.org", "wiki.",
+            "duckduckgo.com", "bing.com", "yandex.ru", "google.com",
+            "pogoda", "gismeteo", "sinoptik"
+        )
+        private val REGION_WORDS = listOf(
+            "область", "край", "республика", "сибирь", "урал", "москва", "ленинград",
+            "средняя", "полоса"
+        )
+        private val REGION_HINTS = listOf(
+            "област", "край", "республик", "сибир", "урал", "москв", "ленингр", "средн", "полос"
+        )
+        private val ENDINGS = listOf(
+            "ами", "ями", "ах", "ях", "ов", "ев", "ей", "ом", "ем", "ам", "ям",
+            "ый", "ий", "ой", "ая", "яя", "ое", "ее", "ые", "ие", "ую", "юю",
+            "а", "я", "ы", "и", "о", "е", "у", "ю", "ь", "й"
+        )
+        private val SYNONYMS: Map<String, List<String>> = mapOf(
+            "томат" to listOf("помидор"),
+            "огурец" to listOf("огур"),
+            "кабачок" to listOf("кабач", "цукини"),
+            "картофель" to listOf("картошк"),
+            "свекла" to listOf("свекл"),
+            "клубника" to listOf("клубник", "земляник"),
+            "капуста" to listOf("капуст"),
+            "перец" to listOf("перц"),
+            "яблоня" to listOf("яблок", "яблон"),
+            "морковь" to listOf("морков"),
+            "подсолнух" to listOf("подсолнечник"),
+            "фасоль" to listOf("фасол"),
+            "смородина" to listOf("смородин"),
+            "ежевика" to listOf("ежевик"),
+            "малина" to listOf("малин"),
+            "хризантема" to listOf("хризантем"),
+            "георгина" to listOf("георгин"),
+            "петуния" to listOf("петун"),
+            "бархатцы" to listOf("бархатц"),
+            "клематис" to listOf("клематис"),
+            "лаванда" to listOf("лаванд"),
+            "облепиха" to listOf("облепих"),
+            "слива" to listOf("слив"),
+            "вишня" to listOf("вишн"),
+            "груша" to listOf("груш"),
+            "тыква" to listOf("тыкв"),
+            "салат" to listOf("салат"),
+            "лук" to listOf("луков"),
+            "чеснок" to listOf("чеснок"),
+            "горох" to listOf("горох"),
+            "укроп" to listOf("укроп"),
+            "петрушка" to listOf("петрушк"),
+            "сельдерей" to listOf("сельдерей")
         )
         private val STOPWORDS = setOf(
             "и", "в", "на", "при", "для", "с", "по", "к", "от", "до", "о", "об", "а",
-            "или", "что", "как", "этот", "эта", "эти", "лучший", "лучшие", "лучшая",
+            "или", "что", "этот", "эта", "эти", "лучший", "лучшие", "лучшая",
             "лучше", "какой", "какая", "какие", "когда", "где", "можно", "нужно",
-            "стоит", "все", "сам", "сама", "само", "том", "год", "лет"
+            "стоит", "все", "сам", "сама", "само", "том", "год", "лет", "как", "во", "время"
         )
     }
 }
