@@ -67,13 +67,13 @@ fun TreatmentCard(
                 )
             }
             if (treatment.target.isNotBlank()) {
-                IconLabel(R.drawable.ic_info, "Цель: ${treatment.target}", TextPrimary)
+                IconLabel(R.drawable.ic_info, "Цель: ${treatment.target}", color = TextPrimary)
             }
             if (treatment.product.isNotBlank()) {
-                IconLabel(R.drawable.ic_flask, "Чем обработать: ${treatment.product}", SageLight)
+                IconLabel(R.drawable.ic_flask, "Чем обработать: ${treatment.product}", color = SageLight)
             }
             if (treatment.timing.isNotBlank()) {
-                IconLabel(R.drawable.ic_calendar, "Когда: ${treatment.timing}", TextSecondary)
+                IconLabel(R.drawable.ic_calendar, "Когда: ${treatment.timing}", color = TextSecondary)
             }
             if (treatment.notes.isNotBlank()) {
                 Text(
