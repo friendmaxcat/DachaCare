@@ -11,6 +11,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Fix folder names case
+        run: |
+          find . -depth -type d -not -path './.git*' | while read -r d; do
+            b=$(basename "$d")
+            l=$(echo "$b" | tr 'A-Z' 'a-z')
+            if [ "$b" != "$l" ]; then
+              t="$(dirname "$d")/$l"
+              if [ -e "$t" ]; then
+                cp -a "$d/." "$t/" && rm -rf "$d"
+              else
+                mv "$d" "$t"
+              fi
+              echo "renamed $d -> $t"
+            fi
+          done
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
