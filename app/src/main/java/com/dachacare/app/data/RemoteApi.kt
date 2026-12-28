@@ -10,6 +10,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import javax.crypto.Cipher
+import javax.crypto.spec.IvParameterSpec
+import javax.crypto.spec.SecretKeySpec
 
 /** Клиент серверного API: https://pubcraft.gt.tc/dacha.php (MySQL на хостинге). */
 class RemoteApi(private val endpoint: String = DEFAULT_ENDPOINT) {
@@ -19,25 +22,66 @@ class RemoteApi(private val endpoint: String = DEFAULT_ENDPOINT) {
         .readTimeout(15, TimeUnit.SECONDS)
         .build()
 
+    /** Cookie проверки браузера InfinityFree (aes.js), решается автоматически. */
+    private var testCookie: String = ""
+
     suspend fun call(action: String, vararg params: Pair<String, String>): JSONObject =
         withContext(Dispatchers.IO) {
             val payload = JSONObject().put("action", action)
             params.forEach { (key, value) -> payload.put(key, value) }
-            val request = Request.Builder()
-                .url(endpoint)
-                .post(payload.toString().toRequestBody(JSON_MEDIA))
-                .build()
-            client.newCall(request).execute().use { response ->
-                val text = response.body?.string().orEmpty()
-                val json = runCatching { JSONObject(text) }.getOrElse {
-                    throw IOException("Ошибка сервера (HTTP ${response.code}): ${text.take(160)}")
+            val body = payload.toString().toRequestBody(JSON_MEDIA)
+            var attempts = 0
+            while (attempts < 3) {
+                attempts++
+                val url = if (testCookie.isNotBlank()) {
+                    if (endpoint.contains("?")) "$endpoint&i=1" else "$endpoint?i=1"
+                } else endpoint
+                val builder = Request.Builder()
+                    .url(url)
+                    .header("User-Agent", USER_AGENT)
+                    .post(body)
+                if (testCookie.isNotBlank()) {
+                    builder.header("Cookie", "__test=$testCookie")
                 }
-                if (!json.optBoolean("ok", false)) {
-                    throw IOException(json.optString("error", "Ошибка сервера"))
+                val response = client.newCall(builder.build()).execute()
+                try {
+                    val text = response.body?.string().orEmpty()
+                    if (text.contains("/aes.js") || text.contains("slowAES")) {
+                        if (!solveChallenge(text)) {
+                            throw IOException("Сервер требует проверку браузера")
+                        }
+                        continue
+                    }
+                    val json = runCatching { JSONObject(text) }.getOrElse {
+                        throw IOException("Ошибка сервера (HTTP ${response.code}): ${text.take(160)}")
+                    }
+                    if (!json.optBoolean("ok", false)) {
+                        throw IOException(json.optString("error", "Ошибка сервера"))
+                    }
+                    return@withContext json
+                } finally {
+                    response.close()
                 }
-                json
             }
+            throw IOException("Сервер требует проверку браузера")
         }
+
+    /** Решает JS-проверку InfinityFree: AES-128/CBC (/aes.js) → cookie __test. */
+    private fun solveChallenge(html: String): Boolean {
+        val parts = HEX_ARG_REGEX.findAll(html).map { it.groupValues[1] }.toList()
+        if (parts.size < 3) return false
+        val (aHex, bHex, cHex) = parts
+        return runCatching {
+            val cipher = Cipher.getInstance("AES/CBC/NoPadding")
+            cipher.init(
+                Cipher.DECRYPT_MODE,
+                SecretKeySpec(hexToBytes(aHex), "AES"),
+                IvParameterSpec(hexToBytes(bHex))
+            )
+            testCookie = bytesToHex(cipher.doFinal(hexToBytes(cHex)))
+            testCookie.isNotBlank()
+        }.getOrDefault(false)
+    }
 
     suspend fun register(login: String, password: String): RemoteAuth = authCall("register", login, password)
 
@@ -108,7 +152,22 @@ class RemoteApi(private val endpoint: String = DEFAULT_ENDPOINT) {
 
     companion object {
         const val DEFAULT_ENDPOINT = "https://pubcraft.gt.tc/dacha.php"
+        private const val USER_AGENT =
+            "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 " +
+                "(KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
+        private val HEX_ARG_REGEX = Regex("toNumbers\\(\\s*[\"']([0-9a-fA-F]+)[\"']\\s*\\)")
+
+        private fun hexToBytes(hex: String): ByteArray {
+            val out = ByteArray(hex.length / 2)
+            for (i in out.indices) {
+                out[i] = hex.substring(i * 2, i * 2 + 2).toInt(16).toByte()
+            }
+            return out
+        }
+
+        private fun bytesToHex(bytes: ByteArray): String =
+            bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
 
         fun parseUser(o: JSONObject): UserAccount = UserAccount(
             id = o.optLong("id"),
