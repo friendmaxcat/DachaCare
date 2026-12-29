@@ -69,6 +69,7 @@ fun ProfileScreen(
             runCatching {
                 price = container.api.getPrice()
                 requests = if (user.isAdmin) container.api.listRequests(token) else container.api.myRequests(token)
+                if (user.isAdmin) grokKey = container.api.getGrokKey(token)
             }.onFailure { e ->
                 notice = e.message ?: "Не удалось загрузить данные с сервера"
             }
@@ -143,33 +144,6 @@ fun ProfileScreen(
             Text("Сохранить область")
         }
 
-        HorizontalDivider(color = NightSurfaceVariant)
-        SectionHeader(R.drawable.ic_chat, "Ключ Grok для ИИ-чата и подбора грядок", Modifier.fillMaxWidth())
-        OutlinedTextField(
-            value = grokKey,
-            onValueChange = { grokKey = it },
-            label = { Text("API-ключ xAI") },
-            placeholder = { Text("gsk_...") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
-        Text(
-            text = "Ключ хранится только на этом устройстве. Используется для распознавания фото, ответов агронома и поиска совместимости культур в интернете.",
-            color = TextSecondary,
-            style = MaterialTheme.typography.bodySmall
-        )
-        Button(
-            onClick = {
-                container.prefs.grokKey = grokKey.trim()
-                notice = "Ключ Grok сохранён"
-            },
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Icon(painter = painterResource(R.drawable.ic_check), contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.size(8.dp))
-            Text("Сохранить ключ")
-        }
-
         if (user.isAdmin) {
             HorizontalDivider(color = NightSurfaceVariant)
             SectionHeader(R.drawable.ic_shield, "Панель администратора", Modifier.fillMaxWidth())
@@ -200,6 +174,48 @@ fun ProfileScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text("Сохранить сумму подписки")
+            }
+
+            HorizontalDivider(color = NightSurfaceVariant)
+            SectionHeader(R.drawable.ic_chat, "API-ключ Grok для ИИ", Modifier.fillMaxWidth())
+            Text(
+                text = "Ключ хранится на сервере и автоматически передаётся всем пользователям приложения: ИИ-чат с фото и автоподбор совместимости грядок заработают у всех. Пустое значение отключает ключ.",
+                color = TextSecondary,
+                style = MaterialTheme.typography.bodySmall
+            )
+            OutlinedTextField(
+                value = grokKey,
+                onValueChange = { grokKey = it },
+                label = { Text("Ключ xAI (gsk_...)") },
+                placeholder = { Text("gsk_...") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = {
+                        scope.launch {
+                            runCatching { container.api.setGrokKey(token, grokKey.trim()) }
+                                .onSuccess { saved ->
+                                    grokKey = saved
+                                    container.prefs.grokKey = saved
+                                    notice = if (saved.isBlank()) "Ключ Grok удалён с сервера" else "Ключ Grok сохранён на сервере"
+                                }
+                                .onFailure { e -> notice = e.message ?: "Не удалось сохранить ключ" }
+                        }
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(painter = painterResource(R.drawable.ic_check), contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(6.dp))
+                    Text("Сохранить ключ")
+                }
+                TextButton(
+                    onClick = { grokKey = "" },
+                    modifier = Modifier.align(Alignment.CenterVertically)
+                ) {
+                    Text("Очистить", color = TextSecondary)
+                }
             }
 
             SectionHeader(R.drawable.ic_database, "Заявки на подписку (${requests.size})", Modifier.fillMaxWidth())

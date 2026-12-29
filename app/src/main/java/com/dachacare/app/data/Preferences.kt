@@ -1,7 +1,6 @@
 package com.dachacare.app.data
 
 import android.content.Context
-import com.dachacare.app.BuildConfig
 
 class Preferences(context: Context, private val db: GardenDatabaseHelper) {
     private val prefs = context.applicationContext.getSharedPreferences("dacha_prefs", Context.MODE_PRIVATE)
@@ -25,12 +24,9 @@ class Preferences(context: Context, private val db: GardenDatabaseHelper) {
             prefs.edit().putString(KEY_AUTH_TOKEN, value).apply()
         }
 
+    /** Ключ Grok, заданный администратором на сервере (кэшируется на устройстве). */
     var grokKey: String
-        get() = if (prefs.contains(KEY_GROK_KEY)) {
-            prefs.getString(KEY_GROK_KEY, "") ?: ""
-        } else {
-            BuildConfig.GROK_API_KEY
-        }
+        get() = prefs.getString(KEY_GROK_KEY, "") ?: ""
         set(value) {
             prefs.edit().putString(KEY_GROK_KEY, value).apply()
         }

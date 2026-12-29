@@ -163,6 +163,15 @@ function get_price(mysqli $db)
     return $price !== '' ? $price : DEFAULT_PRICE;
 }
 
+function get_grok_key(mysqli $db)
+{
+    $st = q($db, 'SELECT v FROM dacha_settings WHERE k = ?', 's', ['grok_api_key']);
+    $st->bind_result($v);
+    $key = $st->fetch() ? trim((string)$v) : '';
+    $st->close();
+    return $key;
+}
+
 function user_row($row)
 {
     if (!$row) {
@@ -303,7 +312,8 @@ switch ($action) {
             'token' => $token,
             'user' => user_row(fetch_user_by_id($db, $id)),
             'price' => get_price($db),
-            'card' => PAYMENT_CARD
+            'card' => PAYMENT_CARD,
+            'grok_key' => get_grok_key($db)
         ]);
 
     case 'login':
@@ -318,7 +328,8 @@ switch ($action) {
             'token' => $token,
             'user' => user_row(fetch_user_by_id($db, (int)$row['id'])),
             'price' => get_price($db),
-            'card' => PAYMENT_CARD
+            'card' => PAYMENT_CARD,
+            'grok_key' => get_grok_key($db)
         ]);
 
     case 'me':
@@ -328,7 +339,8 @@ switch ($action) {
             'user' => $user,
             'price' => get_price($db),
             'card' => PAYMENT_CARD,
-            'days' => SUB_DAYS
+            'days' => SUB_DAYS,
+            'grok_key' => get_grok_key($db)
         ]);
 
     case 'logout':
@@ -356,6 +368,20 @@ switch ($action) {
         q($db, 'INSERT INTO dacha_settings (k, v) VALUES (\'subscription_price\', ?)
             ON DUPLICATE KEY UPDATE v = VALUES(v)', 's', [$price])->close();
         ok(['price' => $price]);
+
+    case 'get_grok_key':
+        require_token($db, $in);
+        ok(['grok_key' => get_grok_key($db)]);
+
+    case 'set_grok_key':
+        require_admin($db, $in);
+        $key = trim((string)($in['key'] ?? ''));
+        if ($key !== '' && !preg_match('/^gsk_[A-Za-z0-9_-]{10,}$/', $key)) {
+            fail('Некорректный формат ключа Grok (должен начинаться с gsk_)');
+        }
+        q($db, 'INSERT INTO dacha_settings (k, v) VALUES (\'grok_api_key\', ?)
+            ON DUPLICATE KEY UPDATE v = VALUES(v)', 's', [$key])->close();
+        ok(['grok_key' => $key]);
 
     case 'request_subscription':
         $user = require_token($db, $in);

@@ -79,9 +79,19 @@ private fun DachaAppUi(container: AppContainer) {
             .onSuccess {
                 account = it.user
                 if (it.user.region.isNotBlank()) container.prefs.region = it.user.region
+                container.prefs.grokKey = it.grokKey
             }
             .onFailure { container.prefs.authToken = "" }
         checking = false
+    }
+
+    // Админ может сменить ключ на сервере — подхватываем его при переходе на Карту или ИИ-чат.
+    LaunchedEffect(tab) {
+        if (tab != 1 && tab != 2) return@LaunchedEffect
+        val token = container.prefs.authToken
+        if (token.isBlank()) return@LaunchedEffect
+        runCatching { container.api.getGrokKey(token) }
+            .onSuccess { container.prefs.grokKey = it }
     }
 
     if (checking) {
