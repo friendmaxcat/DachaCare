@@ -97,10 +97,14 @@ fun MapScreen(container: AppContainer) {
     var zoom by remember { mutableStateOf(1f) }
     var panOffset by remember { mutableStateOf(Offset.Zero) }
     var pickerOpen by remember { mutableStateOf(false) }
+    var globalPickerOpen by remember { mutableStateOf(false) }
+    var globalSelected by remember { mutableStateOf(emptySet<Long>()) }
+    var resizeMode by remember { mutableStateOf(false) }
     var sizeDialog by remember { mutableStateOf(false) }
     var plan by remember { mutableStateOf<CompanionPlan?>(null) }
     var planning by remember { mutableStateOf(false) }
     var planError by remember { mutableStateOf<String?>(null) }
+    var notice by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         val loadedObjects = withContext(Dispatchers.IO) { container.db.getPlotObjects() }
@@ -236,31 +240,108 @@ fun MapScreen(container: AppContainer) {
         }
     }
 
+    fun autoFillAllBeds() {
+        val beds = objects.filter { it.type == PlotObject.TYPE_BED }
+            .sortedWith(compareBy<PlotObject> { it.y }.thenBy { it.x })
+        val chosen = crops.filter { it.id in globalSelected }
+        if (beds.isEmpty() || chosen.isEmpty()) {
+            notice = "Добавьте грядки и выберите культуры"
+            return
+        }
+        val generated = mutableListOf<BedPlanting>()
+        val excluded = mutableSetOf<String>()
+        beds.forEachIndexed { index, bed ->
+            val rotated = chosen.drop(index % chosen.size) + chosen.take(index % chosen.size)
+            val subset = rotated.take(minOf(chosen.size, 4))
+            val local = CompanionPlanner.planLocally(subset, bed.width, bed.height)
+            local.conflicts.forEach { excluded.add(it.cropName) }
+            local.slots.forEach { slot ->
+                generated.add(
+                    BedPlanting(
+                        bedId = bed.id,
+                        cropId = slot.cropId,
+                        x = slot.x,
+                        y = slot.y,
+                        radius = slot.radius,
+                        note = slot.reason,
+                        auto = true
+                    )
+                )
+            }
+        }
+        scope.launch(Dispatchers.IO) {
+            dbMutex.withLock {
+                beds.forEach { bed ->
+                    container.db.replaceBedPlantings(bed.id, generated.filter { it.bedId == bed.id })
+                }
+            }
+            withContext(Dispatchers.Main) {
+                plantings = generated
+                selectedId = null
+                plan = null
+                planError = null
+                notice = "Расставлено ${generated.size} растений по ${beds.size} грядкам" +
+                    if (excluded.isNotEmpty()) " · исключены несовместимые: ${excluded.joinToString(", ")}" else ""
+            }
+        }
+    }
+
     Column(Modifier.fillMaxSize().background(NightBackground)) {
-        // Панель инструментов карты
+        // Компактная панель инструментов карты
         Row(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             AddChip(R.drawable.ic_bed, "Грядка") { addObject(PlotObject.TYPE_BED) }
             AddChip(R.drawable.ic_house, "Дом") { addObject(PlotObject.TYPE_HOUSE) }
             AddChip(R.drawable.ic_greenhouse, "Теплица") { addObject(PlotObject.TYPE_GREENHOUSE) }
-            Spacer(Modifier.width(6.dp))
-            IconButton(onClick = { zoom = (zoom - 0.2f).coerceIn(0.8f, 1.8f); if (zoom <= 1f) panOffset = Offset.Zero }) {
-                Text("−", color = TextPrimary, style = MaterialTheme.typography.titleLarge)
+            AddChip(R.drawable.ic_sprout, "Все грядки") { globalPickerOpen = true }
+            IconButton(
+                onClick = {
+                    resizeMode = !resizeMode
+                    notice = if (resizeMode) {
+                        "Размер: тяните объект или его правый нижний угол пальцем"
+                    } else {
+                        "Перемещение: тяните объект пальцем, пустое место — камеру, два пальца — масштаб"
+                    }
+                },
+                modifier = Modifier.size(34.dp)
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_layout),
+                    contentDescription = "Режим изменения размера пальцем",
+                    tint = if (resizeMode) SagePrimary else TextPrimary,
+                    modifier = Modifier.size(19.dp)
+                )
             }
-            IconButton(onClick = { zoom = (zoom + 0.2f).coerceIn(0.8f, 1.8f) }) {
-                Text("+", color = TextPrimary, style = MaterialTheme.typography.titleLarge)
-            }
-            IconButton(onClick = { sizeDialog = true }) {
+            IconButton(
+                onClick = { zoom = (zoom - 0.2f).coerceIn(0.6f, 2.5f) },
+                modifier = Modifier.size(34.dp)
+            ) { Text("−", color = TextPrimary, style = MaterialTheme.typography.titleMedium) }
+            IconButton(
+                onClick = { zoom = (zoom + 0.2f).coerceIn(0.6f, 2.5f) },
+                modifier = Modifier.size(34.dp)
+            ) { Text("+", color = TextPrimary, style = MaterialTheme.typography.titleMedium) }
+            IconButton(onClick = { sizeDialog = true }, modifier = Modifier.size(34.dp)) {
                 Icon(
                     painter = painterResource(R.drawable.ic_ruler),
                     contentDescription = "Размер участка",
-                    tint = SagePrimary
+                    tint = SagePrimary,
+                    modifier = Modifier.size(19.dp)
                 )
             }
+        }
+        notice?.let { msg ->
+            Text(
+                text = msg,
+                color = SageLight,
+                style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.fillMaxWidth().background(NightSurfaceVariant)
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                maxLines = 2
+            )
         }
 
         // Полотно участка
@@ -285,6 +366,7 @@ fun MapScreen(container: AppContainer) {
                     plantings = plantings,
                     cropsById = cropsById,
                     selectedId = selectedId,
+                    resizeMode = resizeMode,
                     plotWidth = plotW,
                     plotHeight = plotH,
                     pxPerMeter = pxPerM,
@@ -299,14 +381,31 @@ fun MapScreen(container: AppContainer) {
                             ) else o
                         }
                     },
-                    onPan = { panOffset = it },
+                    onResizeObject = { id, dw, dh ->
+                        objects = objects.map { o ->
+                            if (o.id == id) {
+                                val w = (o.width + dw).coerceIn(0.6f, plotW - 0.4f)
+                                val h = (o.height + dh).coerceIn(0.4f, plotH - 0.4f)
+                                o.copy(
+                                    width = CompanionPlanner.roundDim(w),
+                                    height = CompanionPlanner.roundDim(h),
+                                    x = o.x.coerceIn(0.2f, max(0.2f, plotW - w - 0.2f)),
+                                    y = o.y.coerceIn(0.2f, max(0.2f, plotH - h - 0.2f))
+                                )
+                            } else o
+                        }
+                    },
+                    onCameraChange = { newZoom, newPan ->
+                        zoom = newZoom.coerceIn(0.6f, 2.5f)
+                        panOffset = newPan
+                    },
                     onCommitDrag = { saveObjects(objects) }
                 )
                 if (objects.isEmpty()) {
                     EmptyState(
                         icon = R.drawable.ic_map,
                         title = "Пустой участок",
-                        subtitle = "Добавьте грядку, дом или теплицу кнопками выше. Объекты можно перетаскивать пальцем.",
+                        subtitle = "Добавьте грядку, дом или теплицу. Объекты двигаются пальцем, карта — пустым местом, два пальца — масштаб.",
                         modifier = Modifier.align(Alignment.Center)
                     )
                 }
@@ -356,12 +455,31 @@ fun MapScreen(container: AppContainer) {
 
     if (pickerOpen && selected != null && selected.type == PlotObject.TYPE_BED) {
         CropPickerDialog(
-            bed = selected,
+            title = "Культуры для «${selected.name}»",
+            subtitle = "Нажмите на культуру, чтобы добавить или убрать её. Затем запустите автоподбор совместимости.",
+            selectedIds = plantings.filter { it.bedId == selected.id }.map { it.cropId }.toSet(),
             allCrops = crops,
-            bedPlantings = plantings.filter { it.bedId == selected.id },
-            cropsById = cropsById,
             onToggle = { toggleCropInBed(selected, it) },
+            onDone = { pickerOpen = false },
             onClose = { pickerOpen = false }
+        )
+    }
+
+    if (globalPickerOpen) {
+        CropPickerDialog(
+            title = "Культуры для всех грядок",
+            subtitle = "Выберите культуры — приложение само расставит их по всем грядкам с учётом расстояний и совместимости.",
+            selectedIds = globalSelected,
+            allCrops = crops,
+            onToggle = { crop ->
+                globalSelected = if (crop.id in globalSelected) globalSelected - crop.id else globalSelected + crop.id
+            },
+            onDone = {
+                globalPickerOpen = false
+                autoFillAllBeds()
+            },
+            doneLabel = "Рассадить по всем грядкам",
+            onClose = { globalPickerOpen = false }
         )
     }
 
@@ -396,12 +514,12 @@ private fun AddChip(icon: Int, title: String, onClick: () -> Unit) {
             .clickable(onClick = onClick)
             .background(NightSurfaceVariant, RoundedCornerShape(10.dp))
             .border(1.dp, MapPalette.Border.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
-            .padding(horizontal = 10.dp, vertical = 8.dp),
+            .padding(horizontal = 8.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Icon(painter = painterResource(icon), contentDescription = null, modifier = Modifier.size(18.dp), tint = SagePrimary)
-        Text(title, color = TextPrimary, style = MaterialTheme.typography.labelLarge)
+        Icon(painter = painterResource(icon), contentDescription = null, modifier = Modifier.size(16.dp), tint = SagePrimary)
+        Text(title, color = TextPrimary, style = MaterialTheme.typography.labelMedium)
     }
 }
 
@@ -423,10 +541,10 @@ private fun ObjectPanel(
     onDismissError: () -> Unit
 ) {
     Column(
-        modifier = Modifier.fillMaxWidth().heightIn(max = 310.dp)
+        modifier = Modifier.fillMaxWidth().heightIn(max = 230.dp)
             .background(NightSurface)
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(
@@ -640,16 +758,18 @@ private fun DimStepper(
 
 @Composable
 private fun CropPickerDialog(
-    bed: PlotObject,
+    title: String,
+    subtitle: String,
+    selectedIds: Set<Long>,
     allCrops: List<Crop>,
-    bedPlantings: List<BedPlanting>,
-    cropsById: Map<Long, Crop>,
     onToggle: (Crop) -> Unit,
+    onDone: () -> Unit,
+    doneLabel: String = "Готово",
     onClose: () -> Unit
 ) {
     var query by remember { mutableStateOf("") }
     var category by remember { mutableStateOf("all") }
-    val existingNames = bedPlantings.mapNotNull { cropsById[it.cropId]?.name }
+    val existingNames = allCrops.filter { it.id in selectedIds }.map { it.name }
     val filtered = allCrops.filter { crop ->
         (category == "all" || crop.category == category) &&
             (query.isBlank() || crop.name.contains(query, ignoreCase = true))
@@ -662,13 +782,13 @@ private fun CropPickerDialog(
         ) {
             Column(Modifier.padding(14.dp)) {
                 Text(
-                    "Культуры для «${bed.name}»",
+                    title,
                     color = TextPrimary,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
-                    "Нажмите на культуру, чтобы добавить или убрать её. Затем запустите автоподбор совместимости.",
+                    subtitle,
                     color = TextSecondary,
                     style = MaterialTheme.typography.bodySmall
                 )
@@ -749,10 +869,10 @@ private fun CropPickerDialog(
                 }
                 Spacer(Modifier.height(6.dp))
                 Button(
-                    onClick = onClose,
+                    onClick = onDone,
                     modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.buttonColors(containerColor = SagePrimary, contentColor = NightBackground)
-                ) { Text("Готово") }
+                ) { Text(doneLabel) }
             }
         }
     }

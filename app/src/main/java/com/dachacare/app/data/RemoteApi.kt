@@ -19,7 +19,7 @@ class RemoteApi(private val endpoint: String = DEFAULT_ENDPOINT) {
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(100, TimeUnit.SECONDS)
         .build()
 
     /** Cookie проверки браузера InfinityFree (aes.js), решается автоматически. */
@@ -95,8 +95,7 @@ class RemoteApi(private val endpoint: String = DEFAULT_ENDPOINT) {
             token = res.optString("token"),
             user = parseUser(res.getJSONObject("user")),
             price = res.optString("price", GardenDatabaseHelper.DEFAULT_SUB_PRICE),
-            card = res.optString("card", GardenDatabaseHelper.PAYMENT_CARD),
-            grokKey = res.optString("grok_key")
+            card = res.optString("card", GardenDatabaseHelper.PAYMENT_CARD)
         )
     }
 
@@ -106,8 +105,7 @@ class RemoteApi(private val endpoint: String = DEFAULT_ENDPOINT) {
             token = token,
             user = parseUser(res.getJSONObject("user")),
             price = res.optString("price", GardenDatabaseHelper.DEFAULT_SUB_PRICE),
-            card = res.optString("card", GardenDatabaseHelper.PAYMENT_CARD),
-            grokKey = res.optString("grok_key")
+            card = res.optString("card", GardenDatabaseHelper.PAYMENT_CARD)
         )
     }
 
@@ -127,11 +125,12 @@ class RemoteApi(private val endpoint: String = DEFAULT_ENDPOINT) {
         call("set_price", "token" to token, "price" to price)
             .optString("price", GardenDatabaseHelper.DEFAULT_SUB_PRICE)
 
-    suspend fun getGrokKey(token: String): String =
-        call("get_grok_key", "token" to token).optString("grok_key", "")
+    /** Статус ИИ-провайдеров на сервере (без передачи самих ключей). */
+    suspend fun aiStatus(token: String): JSONObject =
+        call("ai_status", "token" to token)
 
-    suspend fun setGrokKey(token: String, key: String): String =
-        call("set_grok_key", "token" to token, "key" to key).optString("grok_key", "")
+    suspend fun setGrokKey(token: String, key: String): JSONObject =
+        call("set_grok_key", "token" to token, "key" to key)
 
     suspend fun requestSubscription(token: String, comment: String): JSONObject =
         call("request_subscription", "token" to token, "comment" to comment)
@@ -155,8 +154,7 @@ class RemoteApi(private val endpoint: String = DEFAULT_ENDPOINT) {
         val token: String,
         val user: UserAccount,
         val price: String,
-        val card: String,
-        val grokKey: String = ""
+        val card: String
     )
 
     companion object {

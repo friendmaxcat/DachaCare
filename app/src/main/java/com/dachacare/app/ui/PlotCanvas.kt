@@ -2,8 +2,8 @@ package com.dachacare.app.ui
 
 import android.graphics.Paint
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.input.pointer.awaitPointerEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.TextUnit
@@ -60,6 +61,7 @@ fun PlotCanvas(
     plantings: List<BedPlanting>,
     cropsById: Map<Long, Crop>,
     selectedId: Long?,
+    resizeMode: Boolean = false,
     plotWidth: Float,
     plotHeight: Float,
     pxPerMeter: Float,
@@ -67,54 +69,104 @@ fun PlotCanvas(
     panOffset: Offset,
     onSelect: (Long?) -> Unit,
     onMoveObject: (Long, Float, Float) -> Unit,
-    onPan: (Offset) -> Unit,
+    onResizeObject: (Long, Float, Float) -> Unit,
+    onCameraChange: (Float, Offset) -> Unit,
     onCommitDrag: () -> Unit
 ) {
     val currentObjects by rememberUpdatedState(objects)
+    val currentPx by rememberUpdatedState(pxPerMeter)
+    val currentSelected by rememberUpdatedState(selectedId)
+    val currentResizeMode by rememberUpdatedState(resizeMode)
+    val currentZoom by rememberUpdatedState(zoom)
     val currentPan by rememberUpdatedState(panOffset)
     val currentSelect by rememberUpdatedState(onSelect)
     val currentMove by rememberUpdatedState(onMoveObject)
-    val currentPanChange by rememberUpdatedState(onPan)
+    val currentResize by rememberUpdatedState(onResizeObject)
+    val currentCamera by rememberUpdatedState(onCameraChange)
     val currentCommit by rememberUpdatedState(onCommitDrag)
 
     Canvas(
         modifier = modifier
             .size((plotWidth * pxPerMeter).dp, (plotHeight * pxPerMeter).dp)
-            .pointerInput(pxPerMeter, zoom) {
-                var draggingId: Long? = null
-                var panStart = Offset.Zero
-                var offsetStart = Offset.Zero
-
-                detectTapGestures { pos ->
-                    val hit = hitTest(pos, currentObjects, pxPerMeter)
-                    currentSelect(hit?.id)
-                }
-                detectDragGestures(
-                    onDragStart = { start ->
-                        val hit = hitTest(start, currentObjects, pxPerMeter)
-                        draggingId = hit?.id
-                        if (hit != null) currentSelect(hit.id)
-                        panStart = start
-                        offsetStart = currentPan
-                    },
-                    onDrag = { change, delta ->
-                        change.consume()
-                        val id = draggingId
-                        if (id != null) {
-                            currentMove(id, delta.x / pxPerMeter, delta.y / pxPerMeter)
-                        } else if (zoom > 1f) {
-                            currentPanChange(offsetStart + (change.position - panStart))
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val s = currentPx
+                    val base = s / currentZoom
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    val selected = currentSelected
+                    val handle = selected?.let { id ->
+                        currentObjects.firstOrNull { it.id == id }?.let { obj ->
+                            Offset((obj.x + obj.width) * s, (obj.y + obj.height) * s)
                         }
-                    },
-                    onDragEnd = {
-                        draggingId = null
-                        currentCommit()
-                    },
-                    onDragCancel = {
-                        draggingId = null
-                        currentCommit()
                     }
-                )
+                    val onHandle = handle != null && (handle - down.position).getDistance() <= 36f
+                    val hit = hitTest(down.position, currentObjects, s)
+
+                    var mode = "camera"
+                    var dragId: Long? = null
+                    when {
+                        onHandle && selected != null -> {
+                            mode = "resize"
+                            dragId = selected
+                        }
+                        currentResizeMode && selected != null && hit?.id == selected -> {
+                            mode = "resize"
+                            dragId = selected
+                        }
+                        hit != null -> {
+                            mode = "move"
+                            dragId = hit.id
+                            currentSelect(hit.id)
+                        }
+                        else -> currentSelect(null)
+                    }
+
+                    var lastCentroid = down.position
+                    var lastSpan = 0f
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val active = event.changes.filter { it.pressed }
+                        if (active.isEmpty()) break
+                        if (active.size >= 2) {
+                            val pts = active.map { it.position }
+                            val centroid = pts.reduce { a, b -> a + b } / pts.size.toFloat()
+                            val span = max(1f, (pts[0] - pts[1]).getDistance())
+                            if (lastSpan > 0f) {
+                                val oldZoom = currentZoom
+                                val newZoom = (oldZoom * (span / lastSpan)).coerceIn(0.6f, 2.5f)
+                                val ratio = newZoom / oldZoom
+                                val canvasW = plotWidth * base * oldZoom
+                                val canvasH = plotHeight * base * oldZoom
+                                val panDelta = (centroid - lastCentroid) + Offset(
+                                    (1f - ratio) * (canvasW / 2f + centroid.x),
+                                    (1f - ratio) * (canvasH / 2f + centroid.y)
+                                )
+                                currentCamera(newZoom, currentPan + panDelta)
+                            }
+                            lastCentroid = centroid
+                            lastSpan = span
+                            mode = "camera"
+                            active.forEach { it.consume() }
+                        } else {
+                            val change = active.first()
+                            val delta = change.position - change.previousPosition
+                            when (mode) {
+                                "move" -> {
+                                    val id = dragId
+                                    if (id != null) currentMove(id, delta.x / s, delta.y / s)
+                                }
+                                "resize" -> {
+                                    val id = dragId
+                                    if (id != null) currentResize(id, delta.x / s, delta.y / s)
+                                }
+                                else -> currentCamera(currentZoom, currentPan + delta)
+                            }
+                            change.consume()
+                        }
+                    }
+                    currentCommit()
+                }
             }
     ) {
         val s = pxPerMeter
@@ -132,6 +184,17 @@ fun PlotCanvas(
                     cropsById = cropsById
                 )
             }
+        }
+        // Ручка изменения размера выбранного объекта (тянуть пальцем).
+        val sel = objects.firstOrNull { it.id == selectedId }
+        if (sel != null) {
+            val hx = (sel.x + sel.width) * s
+            val hy = (sel.y + sel.height) * s
+            drawCircle(MapPalette.Background, radius = 15f, center = Offset(hx, hy))
+            drawCircle(MapPalette.Accent, radius = 15f, center = Offset(hx, hy), style = Stroke(width = 2.5f))
+            drawLine(MapPalette.Accent, Offset(hx - 6f, hy + 6f), Offset(hx + 6f, hy - 6f), strokeWidth = 2f)
+            drawLine(MapPalette.Accent, Offset(hx + 1f, hy - 6f), Offset(hx + 6f, hy - 6f), strokeWidth = 2f)
+            drawLine(MapPalette.Accent, Offset(hx + 6f, hy - 6f), Offset(hx + 6f, hy - 1f), strokeWidth = 2f)
         }
     }
 }

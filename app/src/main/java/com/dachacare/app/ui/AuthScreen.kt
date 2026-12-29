@@ -139,7 +139,6 @@ fun AuthScreen(
                     }.onSuccess { auth ->
                         container.prefs.authToken = auth.token
                         container.prefs.currentUserId = auth.user.id
-                        container.prefs.grokKey = auth.grokKey
                         if (auth.user.region.isNotBlank()) container.prefs.region = auth.user.region
                         onAuthenticated(auth.user)
                     }.onFailure { e ->

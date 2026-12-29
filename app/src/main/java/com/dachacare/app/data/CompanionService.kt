@@ -8,12 +8,12 @@ import org.json.JSONObject
 
 /**
  * Автоподбор соседей в одной грядке: сверяется с агрономическими правилами,
- * параллельно ищет советы в интернете и запрашивает план у Grok (с веб-поиском).
+ * параллельно ищет советы в интернете и запрашивает план у ИИ через сервер (Groq + резерв).
  * Если сеть недоступна, работает проверенная локальная раскладка.
  */
 class CompanionService(
     private val searchRepository: WebSearchRepository,
-    private val grok: GrokApi
+    private val grok: GroqAiApi
 ) {
 
     suspend fun buildPlan(
@@ -50,7 +50,7 @@ class CompanionService(
             }
             val webSources = webJob.await()
             val reply = grokJob.await()
-            val json = reply?.let { GrokApi.extractJsonObject(it.text) }
+            val json = reply?.let { GroqAiApi.extractJsonObject(it.text) }
             if (json == null) {
                 return@coroutineScope local.copy(
                     sources = (webSources + reply?.citations.orEmpty()).distinct(),
@@ -143,7 +143,7 @@ class CompanionService(
     companion object {
         private val SYSTEM_PROMPT = """
 Ты опытный агроном-огородник. Подбираешь совместимые культуры для одной грядки.
-Проверяй совместимость по интернету (web_search) и по своим знаниям.
+Проверяй совместимость по своим знаниям и найденным источникам.
 Отвечай ТОЛЬКО JSON без текста до и после, без markdown-блоков:
 {
   "slots": [{"crop": "точное название из списка", "x": 0.1, "y": 0.2, "row": "Северный ряд", "reason": "почему здесь"}],

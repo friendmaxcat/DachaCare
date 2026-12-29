@@ -42,6 +42,17 @@ const DEFAULT_PRICE = '500';
 const SUB_DAYS = 30;
 const TOKEN_TTL = 0; // 0 = токены не истекают
 
+// --- ИИ: ключи провайдеров хранятся ТОЛЬКО на сервере, в приложение не передаются ---
+// Основной провайдер — Groq (НЕ x.ai): https://console.groq.com/keys
+const GROQ_API_URL = 'https://api.groq.com/openai/v1';
+const GROQ_API_KEY = ''; // можно задать здесь или в панели администратора (dacha_settings.grok_api_key)
+const GROQ_MODELS = ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'meta-llama/llama-4-scout-17b-16e-instruct'];
+const GROQ_VISION_MODELS = ['meta-llama/llama-4-scout-17b-16e-instruct', 'llama-3.2-90b-vision-preview'];
+// Резервный провайдер (pubex5), если Groq не отвечает или ключ отклонён.
+const PUBAI_API_URL = 'https://pbai.gt.tc/index.php?v1';
+const PUBAI_MODEL = 'pubex5';
+const PUBAI_API_KEY = 'pubai_d431a5babbe412e7942b52f96566e237a870dd804afa2300';
+
 function out($data, $status = 200)
 {
     http_response_code($status);
@@ -170,6 +181,176 @@ function get_grok_key(mysqli $db)
     $key = $st->fetch() ? trim((string)$v) : '';
     $st->close();
     return $key;
+}
+
+function get_setting(mysqli $db, $key, $default = '')
+{
+    $st = q($db, 'SELECT v FROM dacha_settings WHERE k = ?', 's', [$key]);
+    $st->bind_result($v);
+    $value = $st->fetch() ? $v : $default;
+    $st->close();
+    return $value;
+}
+
+function set_setting(mysqli $db, $key, $value)
+{
+    q($db, 'INSERT INTO dacha_settings (k, v) VALUES (?, ?)
+        ON DUPLICATE KEY UPDATE v = VALUES(v)', 'ss', [$key, $value])->close();
+}
+
+function ai_keys(mysqli $db)
+{
+    return [
+        'groq' => trim((string)(get_setting($db, 'grok_api_key', (string)(getenv('GROQ_API_KEY') ?: GROQ_API_KEY)))),
+        'pubai' => trim((string)(getenv('PUBAI_API_KEY') ?: PUBAI_API_KEY)),
+        'groq_model' => trim((string)get_setting($db, 'groq_model', GROQ_MODELS[0])) ?: GROQ_MODELS[0],
+    ];
+}
+
+function ai_status_payload(mysqli $db)
+{
+    $keys = ai_keys($db);
+    return [
+        'groq_configured' => $keys['groq'] !== '',
+        'fallback_configured' => $keys['pubai'] !== '',
+        'groq_model' => $keys['groq_model'],
+        'fallback_model' => PUBAI_MODEL,
+    ];
+}
+
+/** POST JSON с Authorization: Bearer. Возвращает [HTTP-код, тело ответа]. */
+function http_post_json($url, $headers, $payload, $timeout = 28)
+{
+    $json = json_encode($payload, JSON_UNESCAPED_UNICODE);
+    if (function_exists('curl_init')) {
+        $lastErr = '';
+        for ($attempt = 1; $attempt <= 2; $attempt++) {
+            $ch = curl_init($url);
+            curl_setopt_array($ch, [
+                CURLOPT_POST => true,
+                CURLOPT_POSTFIELDS => $json,
+                CURLOPT_HTTPHEADER => $headers,
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_TIMEOUT => $timeout,
+                CURLOPT_CONNECTTIMEOUT => 8,
+                CURLOPT_USERAGENT => 'DachaCare/1.0',
+                CURLOPT_SSL_VERIFYPEER => true,
+            ]);
+            $body = curl_exec($ch);
+            $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            $err = curl_error($ch);
+            curl_close($ch);
+            if ($body !== false) {
+                return [$code, $body];
+            }
+            $lastErr = $err;
+        }
+        throw new RuntimeException('сбой соединения: ' . $lastErr);
+    }
+    $ctx = stream_context_create(['http' => [
+        'method' => 'POST',
+        'header' => implode("\r\n", $headers) . "\r\nContent-Length: " . strlen($json),
+        'content' => $json,
+        'timeout' => $timeout,
+        'ignore_errors' => true,
+    ]]);
+    $body = @file_get_contents($url, false, $ctx);
+    if ($body === false) {
+        throw new RuntimeException('сбой соединения');
+    }
+    $code = 0;
+    if (isset($http_response_header[0]) && preg_match('/\s(\d{3})\s/', $http_response_header[0], $m)) {
+        $code = (int)$m[1];
+    }
+    return [$code, $body];
+}
+
+/**
+ * Запрос к Groq (OpenAI-совместимый API, НЕ x.ai).
+ * При 401/403 (ключ отклонён) сразу переключаемся на резервный провайдер.
+ */
+function ask_groq($key, $preferredModel, $messages, $hasImage, $temperature)
+{
+    $models = $hasImage
+        ? array_merge(GROQ_VISION_MODELS, GROQ_MODELS)
+        : array_merge([$preferredModel], GROQ_MODELS);
+    $models = array_values(array_unique($models));
+    $lastError = 'Groq недоступен';
+    foreach ($models as $model) {
+        $payload = [
+            'model' => $model,
+            'messages' => $messages,
+            'temperature' => $temperature,
+            'max_tokens' => 1400,
+        ];
+        [$code, $body] = http_post_json(
+            GROQ_API_URL . '/chat/completions',
+            ['Authorization: Bearer ' . $key, 'Content-Type: application/json'],
+            $payload,
+            35
+        );
+        $data = json_decode($body, true);
+        if ($code >= 200 && $code < 300 && is_array($data)) {
+            $msg = $data['choices'][0]['message'] ?? [];
+            $answer = trim((string)($msg['content'] ?? ''));
+            if ($answer === '') {
+                $answer = trim((string)($msg['reasoning_content'] ?? ''));
+            }
+            if ($answer !== '') {
+                return [
+                    'answer' => $answer,
+                    'provider' => 'groq',
+                    'model' => (string)($data['model'] ?? $model),
+                    'citations' => [],
+                ];
+            }
+            $lastError = 'Groq: пустой ответ';
+            continue;
+        }
+        $detail = is_array($data) && isset($data['error']['message'])
+            ? $data['error']['message']
+            : ('HTTP ' . $code . ' ' . mb_substr((string)$body, 0, 160, 'UTF-8'));
+        $lastError = 'Groq: ' . $detail;
+        // Ключ отклонён или закончился — нет смысла перебирать модели.
+        if ($code === 401 || $code === 403) {
+            throw new RuntimeException($lastError);
+        }
+        if ($code >= 400 && $code <= 404) {
+            continue;
+        }
+        break;
+    }
+    throw new RuntimeException($lastError);
+}
+
+/** Резервный провайдер: https://pbai.gt.tc/index.php?v1, модель pubex5. */
+function ask_pubai($key, $message, $history)
+{
+    $payload = ['model' => PUBAI_MODEL, 'message' => $message];
+    if (!empty($history)) {
+        $payload['history'] = $history;
+    }
+    [$code, $body] = http_post_json(
+        PUBAI_API_URL,
+        ['Authorization: Bearer ' . $key, 'Content-Type: application/json'],
+        $payload,
+        35
+    );
+    $data = json_decode($body, true);
+    if ($code < 200 || $code >= 300 || !is_array($data)) {
+        $detail = is_array($data) ? (string)($data['error'] ?? $data['message'] ?? '') : '';
+        throw new RuntimeException('Резервный ИИ: HTTP ' . $code . ($detail !== '' ? ' — ' . $detail : ' ' . mb_substr((string)$body, 0, 160, 'UTF-8')));
+    }
+    $answer = trim((string)($data['answer'] ?? ''));
+    if ($answer === '') {
+        throw new RuntimeException('Резервный ИИ: пустой ответ');
+    }
+    return [
+        'answer' => $answer,
+        'provider' => 'pubai',
+        'model' => (string)($data['model'] ?? PUBAI_MODEL),
+        'citations' => [],
+    ];
 }
 
 function user_row($row)
@@ -313,7 +494,7 @@ switch ($action) {
             'user' => user_row(fetch_user_by_id($db, $id)),
             'price' => get_price($db),
             'card' => PAYMENT_CARD,
-            'grok_key' => get_grok_key($db)
+            'grok_key' => '' // ключ используется только на сервере, в приложение не передаётся
         ]);
 
     case 'login':
@@ -329,7 +510,7 @@ switch ($action) {
             'user' => user_row(fetch_user_by_id($db, (int)$row['id'])),
             'price' => get_price($db),
             'card' => PAYMENT_CARD,
-            'grok_key' => get_grok_key($db)
+            'grok_key' => '' // ключ используется только на сервере, в приложение не передаётся
         ]);
 
     case 'me':
@@ -340,7 +521,7 @@ switch ($action) {
             'price' => get_price($db),
             'card' => PAYMENT_CARD,
             'days' => SUB_DAYS,
-            'grok_key' => get_grok_key($db)
+            'grok_key' => '' // ключ используется только на сервере, в приложение не передаётся
         ]);
 
     case 'logout':
@@ -370,18 +551,100 @@ switch ($action) {
         ok(['price' => $price]);
 
     case 'get_grok_key':
+    case 'ai_status':
         require_token($db, $in);
-        ok(['grok_key' => get_grok_key($db)]);
+        // Сам ключ никогда не передаётся в приложение — только признак его наличия.
+        ok(ai_status_payload($db));
 
     case 'set_grok_key':
         require_admin($db, $in);
         $key = trim((string)($in['key'] ?? ''));
         if ($key !== '' && !preg_match('/^gsk_[A-Za-z0-9_-]{10,}$/', $key)) {
-            fail('Некорректный формат ключа Grok (должен начинаться с gsk_)');
+            fail('Некорректный формат ключа Groq (должен начинаться с gsk_)');
         }
-        q($db, 'INSERT INTO dacha_settings (k, v) VALUES (\'grok_api_key\', ?)
-            ON DUPLICATE KEY UPDATE v = VALUES(v)', 's', [$key])->close();
-        ok(['grok_key' => $key]);
+        set_setting($db, 'grok_api_key', $key);
+        $model = trim((string)($in['model'] ?? ''));
+        if ($model !== '') {
+            set_setting($db, 'groq_model', mb_substr($model, 0, 100, 'UTF-8'));
+        }
+        ok(ai_status_payload($db));
+
+    case 'ai_chat':
+        require_token($db, $in);
+        $message = mb_substr(trim((string)($in['message'] ?? '')), 0, 8000, 'UTF-8');
+        if ($message === '') {
+            fail('Введите сообщение');
+        }
+        $system = mb_substr(trim((string)($in['system'] ?? '')), 0, 4000, 'UTF-8');
+        $image = trim((string)($in['image_base64'] ?? ''));
+        if (strlen($image) > 3000000) {
+            fail('Фото слишком большое');
+        }
+        $temperature = is_numeric($in['temperature'] ?? null)
+            ? max(0, min(1.5, (float)$in['temperature']))
+            : 0.3;
+        $history = [];
+        $rawHistory = $in['history'] ?? [];
+        if (is_string($rawHistory)) {
+            $decoded = json_decode($rawHistory, true);
+            $rawHistory = is_array($decoded) ? $decoded : [];
+        }
+        if (is_array($rawHistory)) {
+            foreach ($rawHistory as $item) {
+                if (is_array($item) && count($item) >= 2) {
+                    $q = mb_substr(trim((string)($item[0] ?? '')), 0, 2000, 'UTF-8');
+                    $a = mb_substr(trim((string)($item[1] ?? '')), 0, 2000, 'UTF-8');
+                    if ($q !== '' && $a !== '') {
+                        $history[] = [$q, $a];
+                    }
+                }
+            }
+            $history = array_slice($history, -8);
+        }
+        $messages = [];
+        if ($system !== '') {
+            $messages[] = ['role' => 'system', 'content' => $system];
+        }
+        foreach ($history as $pair) {
+            $messages[] = ['role' => 'user', 'content' => $pair[0]];
+            $messages[] = ['role' => 'assistant', 'content' => $pair[1]];
+        }
+        if ($image !== '') {
+            $messages[] = ['role' => 'user', 'content' => [
+                ['type' => 'text', 'text' => $message],
+                ['type' => 'image_url', 'image_url' => ['url' => 'data:image/jpeg;base64,' . $image]],
+            ]];
+        } else {
+            $messages[] = ['role' => 'user', 'content' => $message];
+        }
+        $keys = ai_keys($db);
+        $errors = [];
+        // Основной провайдер — Groq, при сбое автоматически резервный (pubex5).
+        if ($keys['groq'] !== '') {
+            try {
+                $res = ask_groq($keys['groq'], $keys['groq_model'], $messages, $image !== '', $temperature);
+                ok(['ms' => round((microtime(true) - $_SERVER['REQUEST_TIME_FLOAT']) * 1000)] + $res);
+            } catch (Throwable $e) {
+                $errors[] = $e->getMessage();
+            }
+        } else {
+            $errors[] = 'Groq: ключ не настроен администратором';
+        }
+        if ($keys['pubai'] !== '') {
+            $pubMessage = ($system !== '' ? $system . "\n\n" : '') . $message;
+            if ($image !== '') {
+                $pubMessage .= "\n\n[К приложенному фото: резервный текстовый ИИ не видит изображение, ответьте по описанию.]";
+            }
+            try {
+                $res = ask_pubai($keys['pubai'], $pubMessage, $history);
+                ok(['ms' => round((microtime(true) - $_SERVER['REQUEST_TIME_FLOAT']) * 1000)] + $res);
+            } catch (Throwable $e) {
+                $errors[] = $e->getMessage();
+            }
+        } else {
+            $errors[] = 'Резервный ИИ: ключ не настроен';
+        }
+        fail('ИИ временно недоступен: ' . implode('; ', $errors), 502);
 
     case 'request_subscription':
         $user = require_token($db, $in);

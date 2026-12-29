@@ -57,7 +57,8 @@ fun ProfileScreen(
     onLogout: () -> Unit
 ) {
     var region by remember { mutableStateOf(user.region.ifBlank { container.prefs.region }) }
-    var grokKey by remember { mutableStateOf(container.prefs.grokKey) }
+    var groqKey by remember { mutableStateOf("") }
+    var aiStatus by remember { mutableStateOf("") }
     var price by remember { mutableStateOf(GardenDatabaseHelper.DEFAULT_SUB_PRICE) }
     var notice by remember { mutableStateOf<String?>(null) }
     var requests by remember { mutableStateOf(emptyList<SubscriptionRequest>()) }
@@ -69,7 +70,11 @@ fun ProfileScreen(
             runCatching {
                 price = container.api.getPrice()
                 requests = if (user.isAdmin) container.api.listRequests(token) else container.api.myRequests(token)
-                if (user.isAdmin) grokKey = container.api.getGrokKey(token)
+                if (user.isAdmin) {
+                    val status = container.api.aiStatus(token)
+                    aiStatus = "Groq: ${if (status.optBoolean("groq_configured")) "подключён" else "не задан"} · " +
+                        "резерв pubex5: ${if (status.optBoolean("fallback_configured")) "подключён" else "не задан"}"
+                }
             }.onFailure { e ->
                 notice = e.message ?: "Не удалось загрузить данные с сервера"
             }
@@ -177,16 +182,19 @@ fun ProfileScreen(
             }
 
             HorizontalDivider(color = NightSurfaceVariant)
-            SectionHeader(R.drawable.ic_chat, "API-ключ Grok для ИИ", Modifier.fillMaxWidth())
+            SectionHeader(R.drawable.ic_chat, "API-ключ Groq для ИИ", Modifier.fillMaxWidth())
+            if (aiStatus.isNotBlank()) {
+                Text(aiStatus, color = SageLight, style = MaterialTheme.typography.bodySmall)
+            }
             Text(
-                text = "Ключ хранится на сервере и автоматически передаётся всем пользователям приложения: ИИ-чат с фото и автоподбор совместимости грядок заработают у всех. Пустое значение отключает ключ.",
+                text = "Ключ Groq (console.groq.com/keys) хранится ТОЛЬКО на сервере и не передаётся в приложение. Если Groq недоступен или ключ отклонён, автоматически включается резервный ИИ pubex5. Пустое поле не меняет текущий ключ.",
                 color = TextSecondary,
                 style = MaterialTheme.typography.bodySmall
             )
             OutlinedTextField(
-                value = grokKey,
-                onValueChange = { grokKey = it },
-                label = { Text("Ключ xAI (gsk_...)") },
+                value = groqKey,
+                onValueChange = { groqKey = it },
+                label = { Text("Ключ Groq (gsk_...)") },
                 placeholder = { Text("gsk_...") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
@@ -195,11 +203,12 @@ fun ProfileScreen(
                 Button(
                     onClick = {
                         scope.launch {
-                            runCatching { container.api.setGrokKey(token, grokKey.trim()) }
-                                .onSuccess { saved ->
-                                    grokKey = saved
-                                    container.prefs.grokKey = saved
-                                    notice = if (saved.isBlank()) "Ключ Grok удалён с сервера" else "Ключ Grok сохранён на сервере"
+                            runCatching { container.api.setGrokKey(token, groqKey.trim()) }
+                                .onSuccess { status ->
+                                    groqKey = ""
+                                    aiStatus = "Groq: ${if (status.optBoolean("groq_configured")) "подключён" else "не задан"} · " +
+                                        "резерв pubex5: ${if (status.optBoolean("fallback_configured")) "подключён" else "не задан"}"
+                                    notice = "Ключ Groq сохранён на сервере"
                                 }
                                 .onFailure { e -> notice = e.message ?: "Не удалось сохранить ключ" }
                         }
@@ -211,7 +220,7 @@ fun ProfileScreen(
                     Text("Сохранить ключ")
                 }
                 TextButton(
-                    onClick = { grokKey = "" },
+                    onClick = { groqKey = "" },
                     modifier = Modifier.align(Alignment.CenterVertically)
                 ) {
                     Text("Очистить", color = TextSecondary)

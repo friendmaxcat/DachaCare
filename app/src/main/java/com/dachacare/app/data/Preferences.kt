@@ -24,13 +24,6 @@ class Preferences(context: Context, private val db: GardenDatabaseHelper) {
             prefs.edit().putString(KEY_AUTH_TOKEN, value).apply()
         }
 
-    /** Ключ Grok, заданный администратором на сервере (кэшируется на устройстве). */
-    var grokKey: String
-        get() = prefs.getString(KEY_GROK_KEY, "") ?: ""
-        set(value) {
-            prefs.edit().putString(KEY_GROK_KEY, value).apply()
-        }
-
     var plotWidth: Float
         get() = prefs.getFloat(KEY_PLOT_WIDTH, 16f)
         set(value) { prefs.edit().putFloat(KEY_PLOT_WIDTH, value).apply() }
@@ -43,7 +36,6 @@ class Preferences(context: Context, private val db: GardenDatabaseHelper) {
         private const val KEY_REGION = "region"
         private const val KEY_USER_ID = "current_user_id"
         private const val KEY_AUTH_TOKEN = "auth_token"
-        private const val KEY_GROK_KEY = "grok_key"
         private const val KEY_PLOT_WIDTH = "plot_width_m"
         private const val KEY_PLOT_HEIGHT = "plot_height_m"
     }

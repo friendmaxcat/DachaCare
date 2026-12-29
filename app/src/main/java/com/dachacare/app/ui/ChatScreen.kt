@@ -102,6 +102,7 @@ fun ChatScreen(container: AppContainer) {
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var previewImage by remember { mutableStateOf<String?>(null) }
+    var lastProvider by remember { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
         messages = withContext(Dispatchers.IO) { container.db.getChatMessages() }
@@ -159,6 +160,7 @@ fun ChatScreen(container: AppContainer) {
                 }
             }
             reply.onSuccess { result ->
+                lastProvider = result.providerLabel
                 val answer = result.text.ifBlank { "Не удалось получить ответ. Попробуйте ещё раз." }
                 val citations = result.citations.filter { it.isNotBlank() }
                 val body = if (citations.isEmpty()) answer else {
@@ -197,9 +199,10 @@ fun ChatScreen(container: AppContainer) {
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
-                    "Grok · распознавание фото и советы по уходу",
+                    lastProvider.ifBlank { "Groq · резерв pubex5 · фото и советы по уходу" },
                     color = TextSecondary,
-                    style = MaterialTheme.typography.labelMedium
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1
                 )
             }
             if (messages.isNotEmpty()) {
