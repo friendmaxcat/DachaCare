@@ -57,6 +57,7 @@ fun ProfileScreen(
     onLogout: () -> Unit
 ) {
     var region by remember { mutableStateOf(user.region.ifBlank { container.prefs.region }) }
+    var grokKey by remember { mutableStateOf(container.prefs.grokKey) }
     var price by remember { mutableStateOf(GardenDatabaseHelper.DEFAULT_SUB_PRICE) }
     var notice by remember { mutableStateOf<String?>(null) }
     var requests by remember { mutableStateOf(emptyList<SubscriptionRequest>()) }
@@ -140,6 +141,33 @@ fun ProfileScreen(
             Icon(painter = painterResource(R.drawable.ic_check), contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.size(8.dp))
             Text("Сохранить область")
+        }
+
+        HorizontalDivider(color = NightSurfaceVariant)
+        SectionHeader(R.drawable.ic_chat, "Ключ Grok для ИИ-чата и подбора грядок", Modifier.fillMaxWidth())
+        OutlinedTextField(
+            value = grokKey,
+            onValueChange = { grokKey = it },
+            label = { Text("API-ключ xAI") },
+            placeholder = { Text("gsk_...") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Text(
+            text = "Ключ хранится только на этом устройстве. Используется для распознавания фото, ответов агронома и поиска совместимости культур в интернете.",
+            color = TextSecondary,
+            style = MaterialTheme.typography.bodySmall
+        )
+        Button(
+            onClick = {
+                container.prefs.grokKey = grokKey.trim()
+                notice = "Ключ Grok сохранён"
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Icon(painter = painterResource(R.drawable.ic_check), contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.size(8.dp))
+            Text("Сохранить ключ")
         }
 
         if (user.isAdmin) {

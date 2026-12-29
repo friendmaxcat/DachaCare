@@ -29,8 +29,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.dachacare.app.data.UserAccount
 import com.dachacare.app.ui.AuthScreen
+import com.dachacare.app.ui.ChatScreen
 import com.dachacare.app.ui.CropsScreen
 import com.dachacare.app.ui.EventsScreen
+import com.dachacare.app.ui.MapScreen
 import com.dachacare.app.ui.ProfileScreen
 import com.dachacare.app.ui.SearchScreen
 import com.dachacare.app.ui.SubscriptionScreen
@@ -154,6 +156,28 @@ private fun DachaAppUi(container: AppContainer) {
                     onClick = { tab = 1 },
                     icon = {
                         Icon(
+                            painter = painterResource(R.drawable.ic_map),
+                            contentDescription = null
+                        )
+                    },
+                    label = { Text("Карта") }
+                )
+                NavigationBarItem(
+                    selected = tab == 2,
+                    onClick = { tab = 2 },
+                    icon = {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_chat),
+                            contentDescription = null
+                        )
+                    },
+                    label = { Text("ИИ-чат") }
+                )
+                NavigationBarItem(
+                    selected = tab == 3,
+                    onClick = { tab = 3 },
+                    icon = {
+                        Icon(
                             painter = painterResource(R.drawable.ic_search),
                             contentDescription = null
                         )
@@ -161,8 +185,8 @@ private fun DachaAppUi(container: AppContainer) {
                     label = { Text("Поиск") }
                 )
                 NavigationBarItem(
-                    selected = tab == 2,
-                    onClick = { tab = 2 },
+                    selected = tab == 4,
+                    onClick = { tab = 4 },
                     icon = {
                         Icon(
                             painter = painterResource(R.drawable.ic_calendar),
@@ -172,8 +196,8 @@ private fun DachaAppUi(container: AppContainer) {
                     label = { Text("События") }
                 )
                 NavigationBarItem(
-                    selected = tab == 3,
-                    onClick = { tab = 3 },
+                    selected = tab == 5,
+                    onClick = { tab = 5 },
                     icon = {
                         Icon(
                             painter = painterResource(R.drawable.ic_info),
@@ -191,27 +215,29 @@ private fun DachaAppUi(container: AppContainer) {
                     container = container,
                     onOpenSearch = { cropId, mode ->
                         searchSeed = cropId to mode
-                        tab = 1
+                        tab = 3
                     },
                     onOpenEvents = { cropId ->
                         eventsSeed = cropId
-                        tab = 2
+                        tab = 4
                     }
                 )
-                1 -> androidx.compose.runtime.key(searchSeed) {
+                1 -> MapScreen(container = container)
+                2 -> ChatScreen(container = container)
+                3 -> androidx.compose.runtime.key(searchSeed) {
                     SearchScreen(
                         container = container,
                         initialCropId = searchSeed?.first ?: 0L,
                         initialMode = searchSeed?.second ?: 0
                     )
                 }
-                2 -> androidx.compose.runtime.key(eventsSeed) {
+                4 -> androidx.compose.runtime.key(eventsSeed) {
                     EventsScreen(
                         container = container,
                         initialCropId = eventsSeed
                     )
                 }
-                3 -> ProfileScreen(
+                5 -> ProfileScreen(
                     container = container,
                     user = user,
                     onUserChanged = { account = it },

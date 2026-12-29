@@ -12,7 +12,7 @@ class GardenDatabaseHelper(context: Context) :
 
     companion object {
         private const val DATABASE_NAME = "dacha_care.db"
-        private const val DATABASE_VERSION = 5
+        private const val DATABASE_VERSION = 6
         const val ADMIN_LOGIN = "PublicCat"
         const val PAYMENT_CARD = "2200150268588719"
         const val DEFAULT_SUB_PRICE = "500"
@@ -92,6 +92,7 @@ class GardenDatabaseHelper(context: Context) :
             """.trimIndent()
         )
         createAccountTables(db)
+        createMapAndChatTables(db)
 
         db.beginTransaction()
         try {
@@ -165,6 +166,49 @@ class GardenDatabaseHelper(context: Context) :
             """.trimIndent()
         )
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_requests_user ON subscription_requests(user_id)")
+    }
+
+    private fun createMapAndChatTables(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS plot_objects (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                type TEXT NOT NULL,
+                name TEXT NOT NULL,
+                x REAL NOT NULL,
+                y REAL NOT NULL,
+                width REAL NOT NULL,
+                height REAL NOT NULL,
+                note TEXT NOT NULL DEFAULT ''
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS bed_plantings (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                bed_id INTEGER NOT NULL,
+                crop_id INTEGER NOT NULL,
+                x REAL NOT NULL,
+                y REAL NOT NULL,
+                radius REAL NOT NULL DEFAULT 0.14,
+                note TEXT NOT NULL DEFAULT '',
+                auto INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_plantings_bed ON bed_plantings(bed_id)")
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS chat_messages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                role TEXT NOT NULL,
+                text TEXT NOT NULL DEFAULT '',
+                image_base64 TEXT NOT NULL DEFAULT '',
+                created_at INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent()
+        )
     }
 
     /** Календарные записи про обрезку, прищипывание и пасынкование из офлайн-справочника. */
@@ -290,6 +334,9 @@ class GardenDatabaseHelper(context: Context) :
             } finally {
                 db.endTransaction()
             }
+        }
+        if (oldVersion < 6) {
+            createMapAndChatTables(db)
         }
     }
 
@@ -630,5 +677,126 @@ class GardenDatabaseHelper(context: Context) :
                 put("value", value)
             }, SQLiteDatabase.CONFLICT_REPLACE
         )
+    }
+
+    // ---------- Карта участка ----------
+
+    fun getPlotObjects(): List<PlotObject> {
+        val result = mutableListOf<PlotObject>()
+        readableDatabase.query("plot_objects", null, null, null, null, null, "id ASC").use { c ->
+            while (c.moveToNext()) {
+                result.add(
+                    PlotObject(
+                        id = c.getLong(c.getColumnIndex("id")),
+                        type = c.getString(c.getColumnIndex("type")),
+                        name = c.getString(c.getColumnIndex("name")),
+                        x = c.getFloat(c.getColumnIndex("x")),
+                        y = c.getFloat(c.getColumnIndex("y")),
+                        width = c.getFloat(c.getColumnIndex("width")),
+                        height = c.getFloat(c.getColumnIndex("height")),
+                        note = c.getString(c.getColumnIndex("note"))
+                    )
+                )
+            }
+        }
+        return result
+    }
+
+    fun savePlotObject(obj: PlotObject): Long {
+        val values = ContentValues().apply {
+            put("type", obj.type)
+            put("name", obj.name)
+            put("x", obj.x)
+            put("y", obj.y)
+            put("width", obj.width)
+            put("height", obj.height)
+            put("note", obj.note)
+        }
+        return if (obj.id > 0) {
+            writableDatabase.update("plot_objects", values, "id = ?", arrayOf(obj.id.toString()))
+            obj.id
+        } else {
+            writableDatabase.insert("plot_objects", null, values)
+        }
+    }
+
+    fun deletePlotObject(id: Long) {
+        writableDatabase.delete("bed_plantings", "bed_id = ?", arrayOf(id.toString()))
+        writableDatabase.delete("plot_objects", "id = ?", arrayOf(id.toString()))
+    }
+
+    fun getAllBedPlantings(): List<BedPlanting> {
+        val result = mutableListOf<BedPlanting>()
+        readableDatabase.query("bed_plantings", null, null, null, null, null, "id ASC").use { c ->
+            while (c.moveToNext()) {
+                result.add(
+                    BedPlanting(
+                        id = c.getLong(c.getColumnIndex("id")),
+                        bedId = c.getLong(c.getColumnIndex("bed_id")),
+                        cropId = c.getLong(c.getColumnIndex("crop_id")),
+                        x = c.getFloat(c.getColumnIndex("x")),
+                        y = c.getFloat(c.getColumnIndex("y")),
+                        radius = c.getFloat(c.getColumnIndex("radius")),
+                        note = c.getString(c.getColumnIndex("note")),
+                        auto = c.getInt(c.getColumnIndex("auto")) != 0
+                    )
+                )
+            }
+        }
+        return result
+    }
+
+    fun replaceBedPlantings(bedId: Long, plantings: List<BedPlanting>) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.delete("bed_plantings", "bed_id = ?", arrayOf(bedId.toString()))
+            for (p in plantings) {
+                db.insert("bed_plantings", null, ContentValues().apply {
+                    put("bed_id", bedId)
+                    put("crop_id", p.cropId)
+                    put("x", p.x)
+                    put("y", p.y)
+                    put("radius", p.radius)
+                    put("note", p.note)
+                    put("auto", if (p.auto) 1 else 0)
+                })
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    // ---------- ИИ-чат ----------
+
+    fun getChatMessages(): List<ChatMessage> {
+        val result = mutableListOf<ChatMessage>()
+        readableDatabase.query("chat_messages", null, null, null, null, null, "id ASC").use { c ->
+            while (c.moveToNext()) {
+                result.add(
+                    ChatMessage(
+                        id = c.getLong(c.getColumnIndex("id")),
+                        role = c.getString(c.getColumnIndex("role")),
+                        text = c.getString(c.getColumnIndex("text")),
+                        imageBase64 = c.getString(c.getColumnIndex("image_base64")),
+                        createdAt = c.getLong(c.getColumnIndex("created_at"))
+                    )
+                )
+            }
+        }
+        return result
+    }
+
+    fun addChatMessage(message: ChatMessage): Long =
+        writableDatabase.insert("chat_messages", null, ContentValues().apply {
+            put("role", message.role)
+            put("text", message.text)
+            put("image_base64", message.imageBase64)
+            put("created_at", if (message.createdAt > 0) message.createdAt else System.currentTimeMillis())
+        })
+
+    fun clearChatMessages() {
+        writableDatabase.delete("chat_messages", null, null)
     }
 }
